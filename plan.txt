@@ -20,8 +20,6 @@ Read this alongside:
   README.md                     Current implemented surfaces and usage.
   tests\acceptance\catalog.rs    Named acceptance contracts and dependencies.
   tests\acceptance\evidence.rs   Evidence schema, validation and replay rules.
-  reports\functional-qa-2026-10-30.txt
-                                Published offline functional QA baseline.
 
 This text roadmap is not the reviewed plan.json required by the acceptance
 harness. Writing either file does not create operator consent or real results.
@@ -78,8 +76,6 @@ Latest local software validation:
   Formatting and strict all-target/all-feature Clippy passed.
   Eight hash-bound scoped LPAC observations passed for each current binary.
 
-The published functional QA report describes revision 84ff512, not the later
-working tree. Its 62 independent checks cover offline prototype behavior.
 Keep historical results bound to the code/binaries actually tested.
 
 Implemented and worth preserving:

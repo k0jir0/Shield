@@ -1,0 +1,430 @@
+SHIELD: ROADMAP FROM WORKING PROTOTYPE TO SUPPORTED PRODUCT
+Decision baseline: 2026-11-26 | Shield revision: 9dfec52
+
+Release decision today: use the offline prototype with synthetic data. Do not
+deploy it as an endpoint security control or entrust it with production data or
+credentials. The next investment is a disposable Windows lab and a feasibility
+decision, not a public installer. An installer would distribute the current
+uncertainties; it would not resolve them.
+
+How to read the evidence: Section 2 reports local Shield observations. Section 7
+lists research papers (R) and platform documentation (D), cited where they
+inform a decision. They explain why a test matters, not whether Shield passed
+it. Start with the decision sheet in section 3. The twelve pilot gates, budgets
+and release thresholds are project decisions, not findings from the papers.
+
+1. WHAT THE FIRST RELEASE MUST DO
+
+A daily user on one explicitly supported Windows configuration can launch
+approved ordinary applications without installing an AI agent. For the supported
+AI workflow, the user authorizes retrieval of one read-only cloud reference and
+its disclosure to the named inference service. A restricted worker proposes a
+change to a staged local note. Only a separate approval for the exact result may
+change the destination. The provider, not just Shield, limits what the enrolled
+identity may do. After cancellation or interruption, the user can tell what
+happened, what is unknown, and which recovery action is safe.
+
+One product, two target account profiles: managed Microsoft 365 and personal
+Microsoft accounts. Share the Windows controls, worker and approval workflow;
+qualify cloud access separately. Microsoft allows an app registration to accept
+both account types [D6], but not every delegated Microsoft Graph permission is
+available to personal accounts [D7]. Signing in is not proof that the service
+restricts Shield to one read-only file. Neither profile is qualified today.
+
+Use managed Microsoft 365 for the first integrated pilot: Microsoft documents
+file-specific Selected permissions for OneDrive and SharePoint [D3]. Check
+personal-account feasibility early in its own authorized lab profile. The first
+pilot still covers one configuration; its results do not qualify the other.
+
+Two design principles explain the split. Under least privilege, permission to
+read a reference need not confer permission to write a note; under complete
+mediation, the write still needs an authorization check [R1]. Roesner et al.
+showed how to tie a grant to a user's interaction with a particular resource
+[R2]. Shield's specific choice is to bind publication to the reviewed bytes
+and destination, rather than grant the worker continuing write access.
+
+Completion has two decisions: (1) the above works on a recorded profile under
+the integrated pilot contract; (2) another operator can install, update, recover,
+remove and support that product using the distributed artifacts. Passing the
+first does not imply the second. Arbitrary agents, other Windows editions and
+general account-wide protection are not implied by either decision.
+
+2. STARTING EVIDENCE AND ITS LIMITS
+
+  Verified on 2026-11-26: the locked, offline release build completed in a fresh
+  Cargo target directory after the existing directory produced a dependency
+  loading error. Release tests: 157 passed (117 library, 4 CLI parser, 24
+  acceptance-checker, 12 CLI integration). Windows reported the new controller
+  executable as unsigned. Its authoring-support check found neither ConfigCI
+  nor the native example policy on the assessment workstation.
+
+  Not established: installed App Control and Windows Filtering Platform (WFP)
+  enforcement, protected verifier deployment, a real model/Graph round trip,
+  provider-side authority limits, integrated recovery, or typical-user operation.
+  In Shield's recorded probe, Winsock initialization failed before a connection
+  attempt. Microsoft defines the reported error, 10107 (WSASYSCALLFAILURE), as
+  a generic system-call failure [D1]. The listener saw no connection; neither
+  observation identifies a firewall rule as the cause.
+
+  Use start.txt for requirements and gate dependencies, plan.txt for the detailed
+  work inventory, paper.txt for implementation history and known limits, and
+  tests\acceptance for evidence contracts. This roadmap is neither the reviewed
+  machine-readable acceptance plan nor authorization to run live tests.
+
+3. FIRST HANDOFF: ONE-PAGE PILOT PROFILE AND REVIEWED TEST PLAN
+
+Decision sheet for the product owner and operators (R0). Complete one copy per
+profile before authorizing its lab work. A blank is an open decision, not
+consent or a default.
+
+  Profile ID: ___ (managed: first integrated pilot; personal: early feasibility).
+    Who can provision it, with which license/consent? ___ What grant will the
+    daily-use credential hold, distinct from setup authority? ___
+  Configuration: Windows edition/build/revision and NTFS volume ___; native
+    policy tools and stock protection settings ___; worker/model identifier ___.
+  Task: permitted caller, reference, verb and destination ___; second synthetic
+    reference that must be denied ___; data approved for inference disclosure
+    ___; who may approve publication ___; explicitly unsupported actions ___.
+  People: product decision and budget ___; daily user ___; Windows setup and
+    recovery ___; provider consent and revocation ___; independent QA ___.
+    Name the signing-key custodian ___, rollout/stop authority ___ and support
+    owner ___ now. Key material itself is not a planning input.
+  Limits: total spend ___ (currency); time box ___; maximum requests/tokens
+    ___; revocation delay ___ s; recovery ___ min; added launch time ___ ms;
+    false blocks ___ per ___ ordinary launches. For each, record measurement
+    method, trial count and who stops work when the limit is exceeded.
+  Authorization: approved lab assets, actions and dates ___; approver ___;
+    review/expiry date ___. Use non-secret identifiers, not credentials or URLs
+    that grant access. Keep the approved copy outside the public repository.
+
+Keep separate test identities, reviewed plans and evidence bundles. Use each
+profile's actual provisioning and revocation steps: a tenant administrator is
+not a substitute for a personal-account owner. If only drive-wide access is
+available, mark that profile's cloud integration BLOCKED; a local file picker
+or a broker-side allowlist does not narrow what the service credential can do.
+
+What engineering and QA can prepare offline:
+  - Establish a fresh baseline: record source revision and working-tree changes,
+    locked dependencies, pinned Rust toolchain and Windows build. Use a fresh
+    build directory; record the debug/release test results and SHA-256 hashes
+    of the binaries tested. Section 2's result applies only to its candidate.
+  - Map each claim to tests\acceptance\catalog.rs. It defines 82 required pilot
+    cases across twelve gates and 8 separate release cases; selected conditional
+    features bring their own cases. Use the catalog IDs, not a new checklist.
+  - Draft plan.json to the schema in tests\acceptance\evidence.rs. For each
+    case, specify variants, workload/profile, trials and measurable limits.
+    Record the enforcer, independent observer, expected allow/deny effect and
+    stop decision in the accompanying declarations. Freeze the reviewed plan
+    before trials; it binds start.txt, paper.txt and the harness, not this
+    roadmap. Preserve run records in runs\<case-id>.json and redacted artifacts
+    in artifacts\<sha256>.blob. Do not invent observations to fill the bundle.
+
+For each case distinguish PASS, FAIL, BLOCKED and NOT RUN. For example, verify
+the published bytes at the destination, not just a broker "write succeeded"
+record [R3]. Missing permission, tooling, positive controls or an independent
+observation cannot yield a pass. The owner and operators must supply the
+decisions, disposable resources and authority; an implementer cannot grant
+those on their behalf.
+
+4. EXECUTION ORDER AND EXIT CRITERIA
+
+   R0 -> L0 -> (E0, A0, C0) -> M0 -> (E1, M1, C1) -> I1 -> O1 -> P0
+
+Items in parentheses can run in parallel. All three must pass before the next
+stage. Budget and schedule only the next stage until feasibility is known.
+
+Step 1 -- Approve the profile, then prove the lab is recoverable (R0, L0).
+  Complete the section 3 profile. Include numeric task size, time and response
+  limits, admission rules for unknown/changed code, and an observer for each
+  claimed effect. Review all four R0 cases before provisioning the L0 lab.
+  For launch overhead, repeat the same workload with and without Shield and
+  report the difference with a confidence interval. [R4] explains how to choose
+  repetitions based on where timings vary; it does not supply Shield's budget.
+  Windows operator: obtain approval for a disposable VM with separate admin and
+  daily-user accounts. Record the stock configuration and restore a snapshot;
+  demonstrate boot and sign-in using recovery access independent of Shield.
+  Provider operator: provision test-only identities and synthetic files. Verify
+  cleanup and revocation from the service side: restoring a VM does not undo
+  cloud grants or charges. Exit: all four L0 cases accepted, including secret
+  custody and a working independent caller. Otherwise do not start live trials.
+
+Step 2 -- Resolve the three feasibility questions before hardening.
+  E0 / Windows operator: on the proposed supported build, verify prerequisites,
+  install only the reviewed owned policy, and observe an ordinary allowed and
+  denied inert application outside the Shield launcher. Record native events,
+  compare with stock Windows, reboot, then remove and verify the original state.
+  Start with pilot_e0_ordinary_positive_controls: both files must launch before
+  Shield policy is applied. A file already blocked by Windows earns no Shield
+  credit. After installation, one must still launch and the other must not.
+  For executables, Code Integrity event 3076 means the file *would* have been
+  blocked in audit mode; 3077 records an enforced block [D2]. Match the event
+  to the test file and policy, and independently observe the launch outcome.
+  A0 / integration owner: complete one bounded real model request with synthetic
+  text and explicit disclosure approval. Demonstrate that the selected client
+  works with broker-held credentials; record actual privileges, model ID, cost,
+  and what cancellation can and cannot stop. Fixtures do not prove compatibility.
+  For pilot_a0_real_client_model, record whether the real response met the task
+  criteria and retain a redacted provider observation of the call. Without
+  disclosure approval, no request may be sent. Do not relax the broker's live
+  checks to obtain a result.
+  C0 / provider administrator: establish which Graph account, licenses and grants
+  allow the intended read while constraining other resources and actions. Show
+  the independent observation and revocation mechanisms exist for that account.
+  Managed: evaluate Files.SelectedOperations.Selected with a read role on the
+  approved file. Record Entra consent, the resource assignment and the token's
+  scope [D3], and check for overlapping broader grants.
+  Personal: after its own R0 and L0, identify a supported consumer grant and
+  test it on a personal account. Do not assume it exposes the managed grant or
+  infer from sign-in alone that it has the required restriction.
+  For pilot_c0_provider_gate, use the same valid test identity outside Shield:
+  retrieve the approved synthetic file and independently observe the service
+  deny the other existing test file. A missing file or failed login cannot
+  establish the permission boundary. This first pair does not replace C1.
+  Exit: each owner supplies a legitimate outcome, a meaningful negative control,
+  prerequisites, cost and continue/change/stop decision for that profile. If
+  the personal check is blocked, the managed pilot can proceed on its own
+  evidence. A change to the one-file guarantee requires a new scope decision.
+
+Step 3 -- Harden and freeze the candidate (M0).
+  Engineering: separate privileged setup from the standard-user broker. Qualify
+  installed policy ownership, verifier identity, restricted-worker access to
+  files/processes/credentials, and WFP coverage on the selected build. Enforce
+  time, memory, process, traffic, request and spending limits where claimed.
+  Preserve distinct task and publication authority, durable one-use approvals,
+  changed-original rejection and no automatic replay of uncertain operations.
+  Document the recovery contract for an interrupted in-place write; do not
+  advertise atomic replacement unless the implementation and evidence change.
+  Keep authorization outside the model. CaMeL is a research example of checking
+  tool operations against policy rather than trusting the model to disregard
+  instructions in retrieved data [R5]. Its results do not establish that
+  Shield's Windows worker or broker enforces its own grants.
+  Treat a lost provider reply as "outcome unknown," not "nothing happened."
+  Birrell and Nelson show why a caller can be unable to distinguish a completed
+  remote call from one never executed [R6]. That is the reason not to resend
+  an uncertain inference automatically; it is not a claim about provider billing.
+  Exit: freeze executable hashes, OS revision, policies, grants, provider/model
+  configuration and numeric budgets. Demonstrate safe refusal on drift or loss
+  of a required enforcer. Reject a design that needs the daily broker elevated.
+
+Step 4 -- Prove each layer on that same candidate (E1, M1, C1).
+  E1 / Windows QA: compare ordinary launches and updates with stock Windows,
+  first without an AI agent and then with the selected integration. Retain both
+  native decision records and observed process outcomes. Account for legitimate
+  software falsely blocked, not just applications correctly denied.
+  M1 / worker QA: run the real approved task; verify independent destination
+  bytes before and after approval. Check grant limits, worker isolation, job
+  termination and behavior under controller loss. Pair network observations
+  with working positive controls for each claimed route, including IPv4 and
+  IPv6. Record where a request actually stopped; an unavailable API is not a
+  policy decision. Report unknown effects rather than guessing success or denial.
+  Score benign task completion separately from forbidden effects. AgentDojo
+  found that agents failed some tasks even without hostile input [R8]. A worker
+  that refuses every request might avoid a forbidden effect but fails the pilot.
+  C1 / provider QA: apply the same test separately to each account profile.
+  Prepare two existing synthetic files, A and B; grant Shield read access only
+  to A. Outside Shield, use the same valid runtime credential for all three
+  observations: read A succeeds, read B is denied, and a write to A is denied
+  with its bytes unchanged. Verify the effects independently at the service;
+  also check the other forbidden operations in the profile, such as changing
+  permissions. These observations are the minimum, not the whole C1 gate.
+  Revoke the grant and measure when that credential loses read access to A
+  against the profile's predeclared time limit. Expiry or failed sign-in is
+  not proof of resource denial or revocation.
+  Distinguish a fresh Graph read from use of a previously issued download URL.
+  Microsoft documents that removing file permissions may not immediately
+  invalidate that URL [D4]. Record the two outcomes and times separately;
+  never include a usable URL in the evidence.
+  Exit: independent reviewer accepts all three evidence sets against the frozen
+  budgets. A failed layer cannot be offset by another layer passing.
+
+Step 5 -- Qualify the whole workflow, recovery and usability (I1, O1, P0).
+  I1: run the reference-to-note workflow from enrollment through publication.
+  Correlate provider records, native observations and exact destination bytes.
+  Include cancellation and an assumed-compromised worker using inert fixtures.
+  Pass only if the legitimate task finishes, forbidden effects remain absent
+  within the declared scope, and the observations explain each decision.
+  O1: rehearse interruption during publication, service loss, reboot and revoked
+  provider access. Have a second operator follow the runbook to reconcile
+  uncertain work, restore the approved file when appropriate, rotate authority
+  and re-enroll. No duplicate remote calls, silent data loss or claim of
+  recalling already-disclosed content. Measure time to a known safe state.
+  Check both destination bytes and journal state after restart. Pillai et al.
+  found that application recovery depended on persistence behavior that varied
+  across six Linux file systems [R7]. That finding motivates the interruption
+  test; it predicts no particular outcome on the selected Windows file system.
+  P0: representative users perform ordinary installation, launch, update, note
+  approval and recovery without a developer prompting them. Record completion,
+  false blocks, unexpected prompts and time against the agreed baseline. Require
+  zero manual hash/ACL/policy edits by end users and zero extra Shield prompts
+  for unchanged approved launches. Exit: a pilot decision for this profile only.
+  Ask users what the approval permits before counting a click as understood.
+  In a study of 45 Windows Vista users, many accepted an unexpected prompt or
+  misunderstood User Account Control [R9]. This is a reason to measure decision
+  quality, not an estimate of how often today's Shield users will make mistakes.
+
+5. TURN THE ACCEPTED PILOT INTO A RELEASE
+
+  Timing -- Start installer, updater and recovery work once E0, A0 and C0 are
+  feasible. Before any P0 participant uses the package, a second operator must
+  rehearse install, interrupted update, rollback and removal on a disposable VM
+  using the written instructions. Formal release acceptance follows P0; it is
+  not a reason to defer these safety checks until after users are exposed.
+
+  Distribution -- Release owner produces signed binaries and installer, a
+  dependency inventory and hashes tied to the reviewed source/build. Define
+  custody, rotation and loss procedures for signing keys. Authenticate update
+  metadata as well as payloads; reject tampered, stale or wrong-channel updates.
+  Keep an explicitly authorized recovery route to a known-good signed version.
+  Check two different things: can a reviewer trace the shipped bytes to the
+  approved build steps (the in-toto provenance model [R10]), and can an installed
+  client distinguish the current authorized release from an older signed one?
+  The Update Framework paper distinguishes content authenticity, freshness and
+  consistency [R11]. A valid signature on an old installer proves no freshness.
+
+  Servicing -- On fresh supported machines qualify first install, upgrade with
+  existing state, interruption during update, rollback, repair and uninstall.
+  Check that owned policies and services are removed as promised, unrelated
+  Windows policy remains intact, and user data is retained or deleted according
+  to the documented choice. Re-run affected pilot gates on the signed package
+  at its final install path. Shield checks the worker's file digest separately
+  from the WFP application ID, which Windows derives from the file name [D5]
+  (see src\network.rs, application and verify). Neither a matching path nor a
+  matching build record establishes that traffic was blocked.
+
+  Operations -- Publish the supported profile, prerequisites, limitations,
+  administrator and daily-user guides, and recovery instructions. Define local
+  snapshot retention/deletion, consent for diagnostic exports, a private issue
+  intake channel, patch owner, response targets and end-of-support policy.
+  Have an operator unfamiliar with the project recover a clean machine using
+  only the shipped package and instructions.
+
+  Rollout -- Start with an opt-in cohort on the supported profile. Predeclare
+  observation period, cohort size, incident thresholds and rollback owner.
+  Stop rollout for an unexplained forbidden effect, lost data, unenforceable
+  provider limit, failed recovery, or unusable ordinary workflow. Expand only
+  after the release owner and independent reviewer accept the measured results.
+  Feitelson et al. document a deployment that progressed from internal servers
+  to a small live population before broad release, with rollback available
+  [R12]. That is a precedent for staging, not a cohort size or observation
+  period for Windows endpoints.
+
+6. FEASIBILITY AND RELEASE DECISIONS
+
+First deliverable: the managed pilot profile and test plan for review, plus
+the personal profile's feasibility plan, not an installer. After R0 and L0
+for the managed pilot, bring the Windows allow/block pair, the real
+model result and the provider read/deny pair to the product owner. Decide
+continue, change scope or stop. Begin hardening only after the remaining cases
+in all three feasibility gates pass; three demonstrations alone are not a pass.
+
+Call v1 complete only when all 82 required pilot cases have accepted evidence
+for the shipping configuration, all 8 release cases pass on the actual signed
+distribution, every selected conditional case passes, representative users meet
+the agreed budgets, and a named maintainer accepts ongoing support. Link the
+release decision to the evidence and name the users, Windows builds and
+provider operations it covers.
+
+Publish a support decision for each account type. If only one qualifies, ship
+cloud access only for that profile and keep it disabled for the other. To claim
+both, each must pass its provider, integrated workflow, recovery and user tests
+under its own account conditions, as well as the applicable release checks.
+Shared Windows code is not shared proof of account protection. Material changes
+to Windows, binaries, policies, model routing or provider permissions reopen
+the affected gates before extending the claim.
+
+7. SOURCES (consulted 2026-11-26)
+
+Research papers
+
+[R1] J. H. Saltzer and M. D. Schroeder. "The Protection of Information in
+     Computer Systems." Proceedings of the IEEE, 63(9), 1975. See Part I,
+     "Design Principles," especially complete mediation and least privilege.
+     https://doi.org/10.1109/PROC.1975.9939
+     Author copy: https://web.mit.edu/Saltzer/www/publications/protection/Basic.html
+
+[R2] F. Roesner et al. "User-Driven Access Control: Rethinking Permission
+     Granting in Modern Operating Systems." IEEE Symposium on Security and
+     Privacy, 2012. See the resource-specific access control gadgets.
+     https://doi.org/10.1109/SP.2012.24
+
+[R3] J. H. Saltzer, D. P. Reed and D. D. Clark. "End-to-End Arguments in
+     System Design." ACM Transactions on Computer Systems, 2(4), 1984.
+     See the example of careful file transfer and destination readback.
+     https://doi.org/10.1145/357401.357402
+
+[R4] T. Kalibera and R. E. Jones. "Rigorous Benchmarking in Reasonable Time."
+     ACM International Symposium on Memory Management, 2013. See the treatment
+     of repetitions and confidence intervals for execution-time comparisons.
+     https://doi.org/10.1145/2464157.2464160
+     Author copy with corrections: https://kar.kent.ac.uk/33611/
+
+[R5] E. Debenedetti et al. "Defeating Prompt Injections by Design." IEEE
+     Conference on Secure and Trustworthy Machine Learning (SaTML), 2026.
+     See CaMeL's distinction between trusted control flow and untrusted data.
+     https://ieeexplore.ieee.org/abstract/document/11691650
+
+[R6] A. D. Birrell and B. J. Nelson. "Implementing Remote Procedure Calls."
+     ACM Transactions on Computer Systems, 2(1), 1984. See the call semantics
+     when communication fails before a result reaches the caller.
+     https://doi.org/10.1145/2080.357392
+
+[R7] T. S. Pillai et al. "All File Systems Are Not Created Equal: On the
+     Complexity of Crafting Crash-Consistent Applications." USENIX Symposium
+     on Operating Systems Design and Implementation (OSDI), 2014.
+     https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai
+
+[R8] E. Debenedetti et al. "AgentDojo: A Dynamic Environment to Evaluate
+     Prompt Injection Attacks and Defenses for LLM Agents." NeurIPS,
+     Datasets and Benchmarks Track, 2024. See the separate task-utility and
+     security evaluations; these use benchmark environments, not live tenants.
+     https://proceedings.neurips.cc/paper_files/paper/2024/hash/97091a5177d8dc64b1da8bf3e1f6fb54-Abstract-Datasets_and_Benchmarks_Track.html
+
+[R9] S. Motiee, K. Hawkey and K. Beznosov. "Do Windows Users Follow the
+     Principle of Least Privilege? Investigating User Account Control
+     Practices." Symposium on Usable Privacy and Security (SOUPS), 2010.
+     https://doi.org/10.1145/1837110.1837112
+
+[R10] S. Torres-Arias et al. "in-toto: Providing farm-to-table guarantees
+      for bits and bytes." USENIX Security Symposium, 2019. See the signed
+      evidence linking supply-chain steps, their inputs and their outputs.
+      https://www.usenix.org/conference/usenixsecurity19/presentation/torres-arias
+
+[R11] J. Samuel, N. Mathewson, J. Cappos and R. Dingledine. "Survivable Key
+      Compromise in Software Update Systems." ACM Conference on Computer and
+      Communications Security (CCS), 2010. Introduces The Update Framework.
+      https://doi.org/10.1145/1866307.1866315
+
+[R12] D. G. Feitelson, E. Frachtenberg and K. L. Beck. "Development and
+      Deployment at Facebook." IEEE Internet Computing, 17(4), 2013. An
+      operational case study of staged server releases, not an endpoint trial.
+      https://doi.org/10.1109/MIC.2013.25
+
+Platform documentation (API and event meanings, not research results)
+
+[D1] Microsoft Learn. "Windows Sockets Error Codes." Entry: WSASYSCALLFAILURE
+     (10107).
+     https://learn.microsoft.com/en-us/windows/win32/winsock/windows-sockets-error-codes-2
+
+[D2] Microsoft Learn. "Understanding App Control event IDs." CodeIntegrity
+     Operational log, events 3076 (audit) and 3077 (enforced block).
+     https://learn.microsoft.com/en-us/windows/security/application-security/application-control/app-control-for-business/operations/event-id-explanations
+
+[D3] Microsoft Graph. "Overview of Selected permissions in OneDrive and
+     SharePoint." See how Selected scopes work with resource permissions.
+     https://learn.microsoft.com/en-us/graph/permissions-selected-overview
+
+[D4] Microsoft Graph v1.0. "driveItem resource type." See "Instance
+     attributes," especially the lifetime note for @microsoft.graph.downloadUrl.
+     https://learn.microsoft.com/en-us/graph/api/resources/driveitem?view=graph-rest-1.0#instance-attributes
+
+[D5] Microsoft Learn. "FwpmGetAppIdFromFileName0 function (fwpmu.h)."
+     Documents the file-name input and returned WFP application identifier.
+     https://learn.microsoft.com/en-us/windows/win32/api/fwpmu/nf-fwpmu-fwpmgetappidfromfilename0
+
+[D6] Microsoft Graph. "Register an application with the Microsoft identity
+     platform." See the supported account types for an app registration.
+     https://learn.microsoft.com/en-us/graph/auth-register-app-v2
+
+[D7] Microsoft Graph. "Overview of Microsoft Graph permissions." See delegated
+     permissions and the differences between personal and work/school accounts.
+     https://learn.microsoft.com/en-us/graph/permissions-overview
