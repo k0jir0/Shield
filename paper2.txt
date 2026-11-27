@@ -827,3 +827,14 @@ Sprint handoff, 2026-11-27: approve the exact outbound model request (A0)
     seven days; it is not pilot evidence. The first live step remains the
     section 3 scope approval and L0 recovery rehearsal. No live model or
     Graph task, signed distribution or deployment qualification is claimed.
+
+  Hosted verification of engineering commit ad0d70d1c42f29ab7544d59a3d73aaa035ee2d93:
+    https://github.com/k0jir0/Shield/actions/runs/46053548140
+    On the fresh Windows runner, 197 tests passed in debug and the same 197
+    passed in release, including the exact-request, grant drift, legacy-grant
+    and local-first preparation regressions that the workstation could not run.
+    Formatting, strict Clippy and both configurations' standalone handoff tests
+    passed. The retained reports bind eight passing standard-user canaries to
+    each tested controller. Report ZIP SHA-256, verified after download:
+    24f80555c78f2013aa7faee1ddeff176fce23a18c111e4e850aa05cf4c14b29a
+    This closes the sprint's software checks, not A0 or any deployment gate.
