@@ -588,6 +588,12 @@ Bind exact code/specification/paper/harness/profile/OS/policy/model/provider
 versions. Real evidence needs reviewed authenticity/custody and semantic
 inspection beyond the current hash/shape checker. Do not store live capabilities
 in the bundle. Clock/time/order uncertainty must be visible.
+Record starts and completions in comparable UTC Unix seconds. On each catalog
+dependency, begin every dependent trial in a later second than completion of
+all required predecessor trials (including selected conditional variants).
+An overlap or same-second boundary is unverified order; do not adjust recorded
+times. Independent peer gates may run in parallel. Independently document
+clock correlation and actual operator sign-off; replay cannot attest either.
 
 Software commands:
   cargo test --locked --all-targets
@@ -599,8 +605,28 @@ Checker/listing commands:
   cargo test --locked --test acceptance
   cargo test --locked --features acceptance --test acceptance -- --list
 
+Before collecting runs, preflight the filled integrated plan and its input
+artifacts without changing the bundle:
+  cargo run --locked --offline --example pilot_preflight -- --account managed --bundle C:\ShieldLab\Evidence\reviewed-bundle
+Schema v2 binds account (managed/personal) and purpose (integrated_pilot).
+An earlier schema or a provider_feasibility packet cannot qualify; review
+and freeze a new full plan rather than transplanting old run records.
+The preflight reports a plan hash and case count, not an acceptance result.
+To preflight the separately reviewed provider feasibility plan, explicitly add
+--purpose provider-feasibility and select the intended --account. All 11 R0/L0/C0
+cases and their prerequisites and budgets are required; other cases/extensions
+are forbidden in this scope. Integrated replay does not have this option.
+For pilot_c0_provider_gate, freeze the direct_file_workload_template from the
+account's draft as its selected workload. README.md lists the witness and four
+runtime observations; tests\acceptance\direct_file.rs defines the redacted
+capture. The checker only interprets this direct-file sequence, not general
+grant eligibility, licensing, revocation or C1. A hash or a matching sequence
+is not independent authentication; retain the reviewer's original source
+correlation in approved custody. No credentials or usable URLs in the bundle.
+
 Only with a real, operator-reviewed bundle in an authorized environment:
   $env:SHIELD_ACCEPTANCE_BUNDLE = 'C:\ShieldLab\Evidence\reviewed-bundle'
+  $env:SHIELD_ACCEPTANCE_ACCOUNT = 'managed'
   cargo test --locked --features acceptance --test acceptance pilot_
   cargo test --locked --features acceptance --test acceptance release_
 

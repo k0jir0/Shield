@@ -66,6 +66,22 @@ general account-wide protection are not implied by either decision.
   a generic system-call failure [D1]. The listener saw no connection; neither
   observation identifies a firewall rule as the cause.
 
+  Engineering checkpoint, 2026-11-27 (not a release baseline): working tree
+  based on f3e4a7bd5aa6, Windows Core 26300.9974, standard user, Rust 1.99.1;
+  Cargo.lock SHA-256 ed3661ac271653aa1dbef26f2f9dc4d2d156ab86c77ab11c1c51511c17448596.
+  The normal debug build produced a controller with SHA-256
+  6a08159d4cfb1c37be472426629a6240f6b500ed03b0c1af2b5d8e0b47056b21.
+  Formatting, strict Clippy and discovery of all 100 contract names passed.
+  Focused account/preflight tests passed during development. On the full debug
+  attempt, 119 library and four generator tests passed; Windows blocked five
+  other test executables before launch (4551). It also blocked the standalone
+  draft smoke attempt. A clean debug build stopped at a blocked build script;
+  clean and normal release builds failed loading derive dependencies, with
+  matching Code Integrity enforcement events. No release tests, live trials
+  or full-suite pass for this candidate. Repeat on an approved clean runner
+  under its normal policy; do not weaken the development workstation.
+  Section 8 records the later working-tree run; the results above are historical.
+
   Use start.txt for requirements and gate dependencies, plan.txt for the detailed
   work inventory, paper.txt for implementation history and known limits, and
   tests\acceptance for evidence contracts. This roadmap is neither the reviewed
@@ -104,6 +120,10 @@ available, mark that profile's cloud integration BLOCKED; a local file picker
 or a broker-side allowlist does not narrow what the service credential can do.
 
 What engineering and QA can prepare offline:
+  - Use pilots\managed.draft.json and pilots\personal.draft.json as the first
+    account-specific review sheets. The pilot_draft development example expands
+    either sheet against the actual catalog and budget rules (see README.md).
+    Keep completed copies private; the supplied sheets authorize no trials.
   - Establish a fresh baseline: record source revision and working-tree changes,
     locked dependencies, pinned Rust toolchain and Windows build. Use a fresh
     build directory; record the debug/release test results and SHA-256 hashes
@@ -118,6 +138,19 @@ What engineering and QA can prepare offline:
     before trials; it binds start.txt, paper.txt and the harness, not this
     roadmap. Preserve run records in runs\<case-id>.json and redacted artifacts
     in artifacts\<sha256>.blob. Do not invent observations to fill the bundle.
+  - Run the read-only pilot_preflight example (README.md) on the frozen
+    integrated plan with the intended account class. Record the exact plan
+    digest. A successful check needs no run records and says nothing about
+    authorization, provider grants or observed effects. Schema v2 requires an
+    account and purpose; an early personal feasibility sheet cannot stand in
+    for a full pilot. Use --purpose provider-feasibility to check an independently
+    filled 11-case R0/L0/C0 plan only. The default and all acceptance replays
+    still require the integrated plan. Select the same account independently.
+  - Enroll from a fresh v2 runtime template, not the acceptance plan. Managed
+    is the only implemented cloud adapter. Personal enrollment preserves the
+    local fixture workflow but refuses Graph setup and retrieval rather than
+    trying tenant credentials. Neither adapter status nor --authorized-lab
+    constitutes C0 or C1 evidence.
 
 For each case distinguish PASS, FAIL, BLOCKED and NOT RUN. For example, verify
 the published bytes at the destination, not just a broker "write succeeded"
@@ -159,6 +192,11 @@ Step 2 -- Resolve the three feasibility questions before hardening.
   For executables, Code Integrity event 3076 means the file *would* have been
   blocked in audit mode; 3077 records an enforced block [D2]. Match the event
   to the test file and policy, and independently observe the launch outcome.
+  Give endpoint baseline both reviewed image digests before the stock runs.
+  For the post-install attempt, endpoint observe-block can compare one local
+  record with the intended image, policy GUID/native hash and launch window.
+  The observer must still exclude concurrent lookalike launches and examine
+  actual effects; a matching record alone is not the Windows gate.
   A0 / integration owner: complete one bounded real model request with synthetic
   text and explicit disclosure approval. Demonstrate that the selected client
   works with broker-held credentials; record actual privileges, model ID, cost,
@@ -171,15 +209,18 @@ Step 2 -- Resolve the three feasibility questions before hardening.
   allow the intended read while constraining other resources and actions. Show
   the independent observation and revocation mechanisms exist for that account.
   Managed: evaluate Files.SelectedOperations.Selected with a read role on the
-  approved file. Record Entra consent, the resource assignment and the token's
-  scope [D3], and check for overlapping broader grants.
+  approved file. Record Entra consent, actual application roles (not delegated
+  user scopes), the direct A assignment and any overlapping access [D3,D9-D13].
+  Follow README.md, "Managed pilot: assign one file, then withdraw that
+  assignment." Do not give the runtime credential setup or directory rights.
   Personal: after its own R0 and L0, identify a supported consumer grant and
   test it on a personal account. Do not assume it exposes the managed grant or
   infer from sign-in alone that it has the required restriction.
-  For pilot_c0_provider_gate, use the same valid test identity outside Shield:
-  retrieve the approved synthetic file and independently observe the service
-  deny the other existing test file. A missing file or failed login cannot
-  establish the permission boundary. This first pair does not replace C1.
+  For pilot_c0_provider_gate, have a separate witness read synthetic B first.
+  Using one valid runtime credential outside Shield, read A, observe denial
+  reading B and writing different bytes to A, then reread the original A.
+  A missing file, failed login or retained download URL cannot establish the
+  permission boundary. These feasibility controls do not replace C1.
   Exit: each owner supplies a legitimate outcome, a meaningful negative control,
   prerequisites, cost and continue/change/stop decision for that profile. If
   the personal check is blocked, the managed pilot can proceed on its own
@@ -428,3 +469,361 @@ Platform documentation (API and event meanings, not research results)
 [D7] Microsoft Graph. "Overview of Microsoft Graph permissions." See delegated
      permissions and the differences between personal and work/school accounts.
      https://learn.microsoft.com/en-us/graph/permissions-overview
+
+[D8] Microsoft Graph. "Microsoft Graph error responses and resource types."
+     See 401, 403 (including licensing and conditional access), 404 and 429.
+     The status alone does not establish which permission caused a denial.
+     https://learn.microsoft.com/en-us/graph/errors
+
+[D9] Microsoft Graph v1.0. "List appRoleAssignments granted to a service
+     principal." Distinguishes actual application grants and notes replication
+     delays; this is not a list of the items assigned inside SharePoint.
+     https://learn.microsoft.com/en-us/graph/api/serviceprincipal-list-approleassignments?view=graph-rest-1.0
+
+[D10] Microsoft Graph v1.0. "Create permission on a driveItem." For work/school
+      files, use an application grantee; the Shield candidate requires read.
+      https://learn.microsoft.com/en-us/graph/api/driveitem-post-permissions?view=graph-rest-1.0
+
+[D11] Microsoft Graph v1.0. "List who has access to a file." Sharing permission
+      visibility depends on the caller; a non-owner's listing is not exhaustive.
+      https://learn.microsoft.com/en-us/graph/api/driveitem-list-permissions?view=graph-rest-1.0
+
+[D12] Microsoft Graph v1.0. "Remove access to an item." The documented delete
+      targets a non-inherited permission, not an already-issued download URL.
+      https://learn.microsoft.com/en-us/graph/api/permission-delete?view=graph-rest-1.0
+
+[D13] Microsoft Entra. "Access token claims reference." See roles in the
+      client-credentials flow versus scp in delegated user tokens.
+      https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference
+
+8. EXECUTION PLAN: FROM THE OFFLINE WORKFLOW TO A SUPPORTED RELEASE
+
+Start with the managed pilot. The current worker, provider routes and separate
+publication approval are useful starting points. The two outstanding decisions
+are whether the integrated workflow works on one named configuration, and
+whether a second operator can safely install, service and recover that product.
+Do not treat the first decision as the second.
+
+Work to deliver (implementation detail and owners: plan.txt, section 8):
+  - Windows deployment: qualify separate privileged setup and standard-user
+    operation for App Control and the worker network filters. Handle pending
+    reboots, drift, partial installation, repair and removal. Preserve policies
+    that Shield does not own. Ordinary application protection must not require
+    either the AI worker or the Shield launcher.
+  - Cloud enrollment: for managed Microsoft 365, document the actual one-file
+    read assignment, check overlapping grants and provide measured revocation.
+    Separate setup/response authority from the runtime credential. For personal
+    accounts, first establish that the provider enforces an equivalent grant.
+    If not, leave cloud access disabled rather than requesting a whole drive.
+  - Evidence and health: collect independently observed native and provider
+    results tied to the candidate, workload, identity and time. Distinguish
+    observed, missing, stale and unverified states. Plan preflight checks
+    inputs, not effects. Withdraw claims when their configuration changes.
+  - Recovery and everyday use: reconcile interrupted in-place writes and
+    uncertain remote requests without automatic replay. Rehearse restoring
+    the original and re-enrolling. Set retention, storage and diagnostic
+    privacy limits without resetting expenditure or consumed approvals. Have
+    representative users complete these workflows without manual security edits.
+  - Distribution and support: after feasibility, build the signed installer,
+    authenticated updater, downgrade protection, key rotation, state migration,
+    repair, rollback and uninstall. Publisher verification alone is not an
+    updater. A second operator must rehearse servicing before the user pilot.
+    Publish supported versions, recovery guides and the named support owner.
+
+Execution order and stop points:
+  1. Establish the candidate's full debug/release and standalone software
+     checks on an approved clean Windows runner. In parallel, obtain approved
+     R0 decisions and L0 resources: named owners and independent observers,
+     a disposable VM with tested boot/sign-in recovery, synthetic files and
+     nonproduction identities, and finite spend, time and revocation limits.
+  2. Windows control: independently observe both inert files launch on stock
+     Windows. After the reviewed policy install, one must still launch and
+     the other must not; attribute the difference to the owned policy.
+  3. AI control: approve disclosure for one bounded synthetic model request.
+     Show a useful edit, unchanged destination before publication approval and
+     exact reviewed bytes afterwards. A manual fixture tests local behavior,
+     not the model, the service-side limits or a continuously observed effect.
+  4. Provider control: outside Shield, use the same valid runtime credential
+     to read approved A, observe denial on known-existing B, and observe a
+     denied write to A with its bytes unchanged. After revocation, time fresh
+     access and previously issued download authority separately [D4].
+  5. At the section 4 feasibility decision, continue, change scope, or stop.
+     Only after feasibility proceed to hardening, integrated recovery, user
+     qualification and signed distribution. Follow section 6: 82 required
+     pilot cases, 8 release cases on the shipped package, selected conditional
+     cases, accepted user budgets and an accountable maintainer. Qualify each
+     advertised cloud profile separately.
+
+Execution record, 2026-11-27 (local working tree based on f3e4a7bd5aa6):
+
+  Implemented and exercised:
+  - The observe-note command reads the actual destination without opening
+    enrollment state. Before approval it records a trial-specific target ID;
+    follow-ups compare both that target and the independently expected bytes.
+    A byte change or a replacement with identical bytes produces a mismatch.
+    No path or note content is printed. These are point-in-time samples; they
+    neither authenticate an independent observer nor cover intervening writes.
+  - The manual workflow left the original bytes intact when approval was
+    issued and produced the exact reviewed bytes only on publication. A second
+    CLI drill injected a post-write journal failure in disposable state. The
+    next process reconciled the unknown outcome; a stale approval and a wrong
+    restore digest were refused. A fresh reviewed restoration returned the same
+    file to its original bytes. The old operation stayed unknown and its
+    approval stayed used. This is not a power-loss or cloud-revocation test.
+    See README.md, "Observe a synthetic destination directly", for operator use.
+  - Preflight and replay now reject a case budget that the checker would not
+    evaluate, including a known metric supplied as the wrong kind of limit.
+    This does not enforce spend or revocation at the provider.
+
+  Software checks on the standard-user development workstation:
+  - Final locked offline debug all-target suite: 172 passed, none failed (120
+    library, 4 CLI parser, 28 checker, 16 CLI integration, 4 draft generator).
+    Both zero-test admission binaries' test harnesses also launched. An earlier
+    attempt had been blocked on one of them. Formatting and strict all-target,
+    all-feature Clippy passed. Debug controller SHA-256:
+    39e9f9c200f5e6cc999342c44ece4a7d569410f4230b95e85923a8964ef6982b.
+  - Release build and test commands failed before tests ran (rustc E0463 for
+    thiserror; Code Integrity recorded 3077 for its release derive dependency).
+    PowerShell execution policy refused the standalone handoff smoke script
+    before launch. The debug suite is not a clean-runner or release pass.
+
+  External gates and the restart point:
+  - All 100 catalog contracts were listed. The four R0 governance replays
+    each refused the missing reviewed bundle; this is not a failed live trial
+    or an accepted gate. No L0 recovery-proven VM or authorized provider
+    resources were supplied. Native authoring support reported unavailable
+    on this Windows Core host (no ConfigCI or DefaultWindows template).
+  - Steps 2-4 above are NOT RUN as live controls. Neither cloud profile is
+    qualified. No machine policy was changed, no live provider was called,
+    and no signed distribution or release decision was produced.
+  - Next handoff: the product owner, Windows recovery operator, managed
+    provider administrator and independent reviewer complete section 3 and
+    the private managed intake. Run the clean build and standalone checks on
+    an approved runner and demonstrate L0 recovery. Only then run the three
+    managed controls. Retain the five work packages above as open until their
+    respective exit criteria are met; do not start distribution as a shortcut.
+
+Follow-up, 2026-11-27: direct provider evidence and account-specific preflight
+
+  Implemented:
+  - Two regression tests first demonstrated that an opaque workload and a
+    generic success trace were enough to pass the C0 file check. Both now
+    fail closed. Before trials, the plan must bind two synthetic files, the
+    attempted replacement bytes, the specific realm and separate runtime and
+    witness credential instances. Only non-secret aliases and digests belong
+    in this workload. The harness digest now covers the direct-file validator.
+  - Replay checks five ordered observations: witness reads B; runtime reads
+    A, is denied reading B, is denied writing different bytes to A, and reads
+    the original A again. It checks hashes, operation, status, error code,
+    trial window and distinct provider request IDs. Failed logins, missing
+    files, throttling, cached replies and retained download authority are not
+    substitutes. The qualifying denial format is deliberately narrow; even a
+    403 is not proof that the intended grant caused it [D8]. Check the actual
+    grant and attribution separately. This does not authenticate the reviewer,
+    prove continuous absence of a write, measure revocation or qualify C1.
+  - A filled provider feasibility plan can now be checked without pretending
+    to be an integrated pilot. Explicit --purpose provider-feasibility checks
+    exactly the 11 R0/L0/C0 cases for the chosen account and reads no runs.
+    All integrated replays still refuse that plan. No runtime grant changed.
+
+  Software-tested (development workstation, not a clean release runner):
+  - Final locked offline debug all-target run: 182 passed, none failed (120
+    library, 4 CLI parser, 37 synthetic checker, 16 CLI integration, 4 draft
+    generator, 1 preflight parser). Both zero-test admission harnesses also
+    launched. Earlier runs had an intermittent Windows Application Control
+    refusal (4551) starting an example or a CLI subprocess. The affected CLI
+    test passed in isolation and in the final suite with no policy change.
+  - Formatting and strict all-target/all-feature Clippy passed. Debug programs
+    and examples built. Standalone drafts produced 82 managed and 11 personal
+    cases; the preflight CLI exposed both scopes. Compiled draft bindings
+    matched the source files, including the direct-file validator.
+    Harness SHA-256: 4e544fab9bc488b9e9beb855c0280fab0810b6598dc8ccf434b9d277761100e7
+    Debug controller SHA-256 (unsigned):
+    a9d7a0074884371cfa68d396c0abe32830c39874b0975bdf5dd44866aa591f63.
+
+  Blocked / not qualified:
+  - Release build/test failed before tests ran (rustc E0463 for thiserror;
+    Code Integrity 3077 on the release derive DLL). PowerShell refused the
+    standalone smoke script before launch; its syntax was checked, not its
+    execution. The 100 contracts were listed earlier in this work. The final
+    feature-enabled listing was blocked at process launch (4551); its catalog
+    still contains 82 pilot, 8 release, 5 conditional and 5 future cases.
+    Neither counts nor checker tests are accepted live cases.
+  - The next step is still section 8, execution step 1: a clean Windows runner
+    approved for the pinned tools, and actual R0 authorization and L0 recovery
+    with named owners, independent QA, test-only assets and finite budgets.
+    No real model or account access, revocation test, signed package, user
+    pilot or release acceptance resulted. Neither cloud profile is qualified.
+
+Follow-up, 2026-11-27: ordinary Windows launches and a clean verification runner
+
+  Implemented:
+  - The stock baseline now accepts a pair of reviewed SHA-256 values. It pins
+    and checks both adjacent inert images before launching either. A mismatch
+    retains a stop record with zero attempts. Omitting the pair still permits
+    discovery, not candidate authentication. Each attempted launch records a
+    separate millisecond window for comparison with independent observations.
+  - New read-only command: endpoint observe-block. It reads a specific record
+    from the local Code Integrity Operational log and compares the native
+    policy GUID/hash, the whole-file SHA-256, event type and time. A matching
+    3076 audit event is not a block; a 3077 match is evidence about one record,
+    not an E0/E1 pass [D2]. No message text, file paths or SIDs are exported.
+  - The standard-user verification script now refuses existing report/target
+    directories and selects a fresh Cargo target for every candidate command.
+    It verifies both configurations' standalone tools and canaries before
+    writing a software-only summary of toolchain, OS and exact binary hashes.
+    Its syntax and command wiring were checked; it did not run on this host.
+
+  Exercised:
+  - The native reader matched a retained 3077 development-build event to the
+    actual release dependency's bytes. Changing the expected image or policy
+    produced a nonzero mismatch; an absent record yielded no receipt. The
+    policy and time for this diagnostic came from the event, not an independent
+    pilot plan. This exercises the reader without crediting Shield protection.
+  - A wrong expected deny-image digest stopped the actual CLI before either
+    control launched. With both actual digests supplied, neither stock control
+    produced its required effect (0/2). The native log contained a 3077 with
+    the matching whole-file hash for each control. No Shield policy was
+    installed. This host therefore cannot supply the required stock baseline.
+  - Debug binaries/examples built; formatting and strict all-target/all-feature
+    Clippy passed. Debug controller SHA-256 (unsigned):
+    1c4635ad2f418aa6212099b1af39457869971f9d8d1ba55d24e5fe3d2c7fdf26.
+
+  Blocked:
+  - The final debug all-target run was NOT a full pass: 8 tests ran and passed
+    (4 CLI parser, 4 draft generator); one zero-test harness also launched.
+    Windows blocked five other targets before execution (4551). The 37 checker
+    tests passed on an earlier run in this work; the prior 182-test pass belongs
+    to the earlier candidate, not this one. Release build and test still could
+    not load thiserror (E0463; a corresponding 3077 names the derive DLL).
+    Normal PowerShell policy refused the clean-runner script before it could
+    create either directory. No protections, privileges or policies were altered.
+  - Restart on the approved disposable Windows runner. Run native-tests.ps1
+    with a new -ReportDirectory, then retain the candidate hashes, the frozen
+    source and both scoped reports. Obtain the actual R0 authorization and L0
+    recovery/observer handoff before the managed Windows/model/provider trials.
+    No live qualification, signed distribution or release decision is recorded.
+
+Follow-up, 2026-11-27: check the local task before fetching its reference
+
+  - Previously, prepare could request a Graph credential and read the managed
+    reference before discovering that the user's note or instruction was
+    invalid, or the task store was full. A CLI regression reproduced the
+    ordering offline: given an invalid UTF-8 note and a missing fixture, the
+    old command tried to open the fixture first.
+  - Preparation now checks host/account eligibility, the instruction, a free
+    task slot and the bounded local note before invoking the reference loader.
+    It does not lock the note or hold a database transaction during retrieval.
+    Before staging it checks the returned reference, rechecks the host, pins
+    the note and compares its identity, timestamp, length and digest. The
+    insert transaction checks capacity again. A late refusal cannot undo an
+    already-made Graph read; a prepared task still has no model or publication
+    approval. No schema, grant scope or account support changed.
+  - The CLI regression passed after the refactor, before final formatting.
+    Added library cases for skipped retrieval on invalid input, edits and
+    same-content file replacements, and a competing writer taking the last
+    slot. They compiled, but the workstation did not execute that harness.
+  - Final local candidate: formatting, strict Clippy and the locked offline
+    debug build of binaries/examples passed. Debug controller SHA-256:
+    37056486c315da4ca03196775f419783e618fb9c7daaae39909034da7ab0e205 (unsigned).
+    The full debug command did NOT pass: 47 tests passed; 18 CLI tests failed
+    when Windows refused to start the child executable (4551). The library
+    and deny-control harnesses also could not start. Release build and test
+    both stopped before execution (E0463; new Code Integrity 3077 records
+    name the thiserror derive DLL). No execution policy was weakened.
+  - Clean-runner handoff: use the exact source snapshot, including uncommitted
+    and untracked inputs based on f3e4a7bd5aa6, not a clone of main alone.
+    Extract to a new private directory; from its root run
+    .\.github\scripts\native-tests.ps1 -ReportDirectory 'C:\lab\Shield-checks-new'
+    as a standard user on an approved clean Windows runner with the pinned
+    toolchain and an existing private C:\lab parent. Keep the source archive
+    digest with the resulting checks. The snapshot is source, not a release.
+    No live Graph/model request or Shield policy change was part of this work.
+    Approved section 3 decisions, L0 recovery and the section 8 live trials
+    remain outstanding; neither cloud profile nor the product is qualified.
+
+Follow-up, 2026-11-27: trial chronology and managed permission withdrawal
+
+  - Two failing checker tests reproduced a false pass: collecting the required
+    records in dependency order did not prevent lab work from being dated
+    before its scope review, or M0 from starting while a feasibility branch
+    was still running. Replay now compares actual declared trial intervals.
+    All trials in every required predecessor case, including selected
+    conditional cases, must finish in an earlier Unix second than every
+    dependent trial starts. Independent peer gates may overlap. Replay cannot
+    authenticate clocks, observers or the time of sign-off. Do not repair
+    ambiguous evidence by editing its times. The harness and technical-paper
+    digests changed: review and freeze a new plan; do not relabel old runs.
+  - README.md now gives the managed operator the exact grant type and ID to
+    use for each step, how to check for broader grants, how to record A's
+    inheritance before setup, and how to withdraw only the owned direct
+    permission [D3,D9-D13]. Time fresh access and the same already-issued
+    download URL separately [D4]. A successful delete response is not a
+    measured cutoff. The managed intake exposes the corresponding decisions.
+    This was checked against public provider documentation, not on a tenant.
+  - Latest locked offline debug build of binaries/examples, formatting and
+    strict all-target/all-feature Clippy passed. In the final debug all-target
+    run, 67 tests passed (39 checker, 19 actual CLI, 4 parser, 4 draft and
+    1 preflight). Both zero-test harnesses launched. Only the library harness
+    could not start (Windows 4551); its separate run confirmed the block.
+    The new chronology regressions and previous local-first CLI regression
+    passed. The library-only note-drift and task-slot cases are still unrun.
+  - The actual unsigned debug controller passed all eight scoped standard-user
+    selftest observations, including cleanup. Winsock failed on startup (10107),
+    before connect; this is not a verified network filter. Native authoring
+    still lacks ConfigCI and the default policy template. No policy was installed.
+    Debug controller SHA-256:
+    07e83fcfbab1825fbe4e2274cbba105f89e6234948e5e9930ba12f22f2f53e7f
+    Acceptance harness SHA-256:
+    ff21c6a95e9a7cb38cc793c8fadba91c21b4bd6e670f60051c73c2b9ada4a462
+  - Both standalone drafts bound the new paper and harness; their 82 managed
+    and 11 personal cases authorize nothing. The feature-enabled suite listed
+    all 100 contracts; the R0 scope contract refused the absent reviewed
+    bundle. Release build and test attempts stopped at E0463; a fresh 3077
+    names the release thiserror derive DLL. No release suite ran.
+  - Restart with the updated source snapshot on an approved clean Windows
+    runner. The preceding snapshot predates the chronology fix. The owners
+    still need to complete section 3 and prove lab recovery before the managed
+    Windows/model/provider trials. No live service was called, no personal
+    cloud access was enabled, and no signed package or release was qualified.
+
+Sprint handoff, 2026-11-27: approve the exact outbound model request (A0)
+
+  - The old preview omitted part of the outbound request; the broker also
+    rebuilt it after review. The CLI regression failed on the old preview.
+    In v2, inspect shows local task context separately from the entire model
+    JSON body, POST destination, media type, byte count and SHA-256. The
+    body hash covers the compact UTF-8 bytes, not the terminal rendering.
+    Approve the outer disclosure_digest, not the body hash. The digest also
+    binds task identity, destination file and reference provenance. Earlier
+    previews require fresh inspection.
+  - Run captures the worker inputs and provider request together. After the
+    native checks, grant issuance rechecks the task in its transaction and
+    records both digests. Reservation, dispatch and cached-result release
+    check the body binding. The broker supplies credentials separately from
+    the captured bytes. Old unbound grants remain readable for recovery,
+    not for new inference or cached results. Publication still needs its
+    own approval of the result. Inspect does not contact a service.
+  - On this standard-user workstation, formatting, strict Clippy and the
+    locked offline debug build passed. In the full debug run, 63 tests passed
+    (39 checker, 15 CLI, 4 parser, 4 draft and 1 preflight). The end-to-end
+    CLI test verified the preview and separately reviewed publication. Four
+    ordinary-launch tests failed: the host policy also blocked inert controls
+    expected to launch. The library harness could not start (Windows 4551).
+    The release build and test commands stopped at rustc E0463; a matching
+    Code Integrity 3077 named the release thiserror derive DLL. These are not
+    local full-suite passes. No policy or privilege was changed for a result.
+  - The unsigned debug controller, SHA-256
+    1d3e9611de857bbaf3b1c053f7f6ae63b3133eed88e344726c9b842df1314ea5,
+    passed eight scoped canaries. Winsock failed on startup (10107) before
+    connect: this is not a WFP enforcement result. Both standalone drafts
+    matched the checked-out scope, paper and harness (82 managed, 11 personal
+    cases). Git now pins line endings for byte-hashed inputs. All nine such
+    inputs matched under both Windows Git checkout settings. Regenerate and
+    review plans made against different digests; never relabel run records.
+  - The Git commit, not an earlier ZIP or binary, is the source handoff. On
+    GitHub check "Windows software checks" for that exact SHA. A successful
+    run retains the software manifest and debug/release canary reports for
+    seven days; it is not pilot evidence. The first live step remains the
+    section 3 scope approval and L0 recovery rehearsal. No live model or
+    Graph task, signed distribution or deployment qualification is claimed.

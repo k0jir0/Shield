@@ -150,7 +150,8 @@ cargo build --release --locked
 The [Windows workflow](.github/workflows/windows.yml) runs formatting, strict
 all-target Clippy and debug/release builds on `windows-2025`, with read-only
 repository permissions and a commit-pinned checkout action. The hosted runner's
-administrator token is used only for builds and ephemeral test-account setup.
+administrator token is used for toolchain setup, formatting/lint and ephemeral
+test-account setup, not the native candidate builds or runtime checks.
 The [hosted wrapper](.github/scripts/hosted-native-tests.ps1) refuses execution
 outside a GitHub-hosted Windows VM, creates a fresh standard-user identity,
 grants it workspace access and read/execute access to the installed toolchain,
@@ -167,9 +168,13 @@ from an authorized unelevated development session:
 & .\.github\scripts\native-tests.ps1 -ReportDirectory 'C:\lab\Shield-checks-new'
 ```
 
-It refuses an elevated process or an existing report directory, runs both
-debug/release test suites and verifies both eight-observation LPAC reports
-against independently computed executable hashes. It does not install services,
+It refuses an elevated process, an existing report directory, or an existing
+<ReportDirectory>.cargo-target. Every native Cargo build/test uses that new
+target, never the default tree from lint, and tests both configurations.
+It runs both standalone handoff checks and verifies each eight-observation
+LPAC report against the executable hash. On success it records toolchain/OS,
+build-input hashes and hashes of each configuration's controller, inert probes
+and handoff examples in software-checks.json. It does not install services,
 change security policy, provision provider credentials or bypass a failed check.
 These are software regressions and scoped observations, not deployment,
 complete-egress or provider/account qualification. Native reports stay on the
@@ -329,7 +334,19 @@ Get-Content -LiteralPath $note
 
 `status --require-ready` deliberately exits nonzero: manual success is not
 integrated protection. `inspect` returns one JSON object with `disclosure` and
-`disclosure_digest`. Automation that has independently reviewed the exact
+`disclosure_digest`. In disclosure v2, `local_task` is review context;
+`provider_request` shows the exact route, method, media type and parsed JSON
+body, its compact UTF-8 byte count and SHA-256. The approval digest also binds
+task identity, local destination and provenance; an older preview or the bare
+body digest is insufficient. New live grants record both approval and body
+digests. The grant transaction checks the reviewed task has not changed, and
+reservation, dispatch and cached-result release check the body binding.
+The worker and HTTP broker use the captured inputs through native preflight;
+no credentials are previewed. Existing grants without that binding remain
+readable for recovery, not for fresh inference. No provider-side retention,
+delivery or publication claim follows from the local digest.
+
+Automation that has independently reviewed the exact
 artifact may use `review --reviewed-digest <lowercase-SHA256>`; that form returns
 one JSON approval object without interleaving untrusted proposal text. Digests
 bind content; they do not prove benign intent.
@@ -462,6 +479,23 @@ reaps the owned child; failure to terminate is reported explicitly, not treated
 as a block. This is an engineering process-wait bound, not a whole-command
 latency guarantee. The inert fixtures are trusted build artifacts, not arbitrary
 hostile programs or a descendant-process containment test.
+
+The optional --expected-allow-sha256/--expected-deny-sha256 pair binds both
+roles to independently reviewed whole-file digests. Both handles are pinned
+and compared before either launch. A mismatched pair produces stopped.json
+with zero attempts and no report.json. The run receipt identifies a supplied
+pair versus discovery without a pair. launch_from_ms/launch_until_ms are UTC
+Unix milliseconds for a single role; elapsed_ms is a monotonic duration.
+
+The state-independent endpoint observe-block command reads one retained
+3076/3077 record by its EventRecordID from the local Code Integrity Operational
+channel. It compares provider GUID, event ID/time, native PolicyGUID/PolicyHash
+and SHA256 Flat Hash against independently supplied expectations. It does not
+read localized messages or export paths/SIDs. Missing fields or inaccessible
+logs are unverified; 3076 is never an enforced block. A 3077 match identifies
+one record, not a unique launch, a proven Shield-caused effect or a gate pass.
+Use the reviewed policy's native identity, actual launch interval and exact
+file bytes; do not infer them from the record to be verified. See README.md.
 
 The controller independently reads each marker with the existing NTFS,
 non-reparse, single-link file checks and a 256-byte bound. A valid control
@@ -999,6 +1033,7 @@ absolute local NTFS evidence directory, separate from runtime state/secrets:
 
 ```powershell
 $env:SHIELD_ACCEPTANCE_BUNDLE = 'C:\authorized-lab\reviewed-evidence'
+$env:SHIELD_ACCEPTANCE_ACCOUNT = 'managed'  # Independently select the intended account class.
 cargo test --locked --features acceptance --test acceptance catalog::live_contracts::pilot_
 cargo test --locked --features acceptance --test acceptance catalog::live_contracts::release_
 ```
@@ -1016,23 +1051,37 @@ cargo clippy --locked --all-targets --all-features -- -D warnings
 
 ### Non-secret evidence contract
 
-The definitive versioned schemas are the strict Serde types in `evidence.rs`.
+The definitive versioned schemas are the strict Serde types in `evidence.rs`
+and its harness-digest-bound `direct_file.rs` module.
 A bundle contains `plan.json`, `runs/<catalog-case-id>.json`, and
 `artifacts/<lowercase-sha256>.blob`. Artifact references contain only `sha256`,
 not arbitrary filesystem paths or download URLs. The reader checks local NTFS,
 non-reparse/single-link files, canonical digests and exact content hashes.
 Plan/run/artifact reads are bounded to 1 MiB/4 MiB/2 MiB respectively.
 
-The plan records schema version, owner, freeze/expiry times, exact specification,
+Plan schema v2 records the account class and purpose, owner, freeze/expiry times, exact specification,
 paper and harness digests, selected extensions, and per-case trials/variants,
 numeric minimums/maximums and an explicit comparison mode where relevant.
 Eight digest-bound declarations retain scope/operators, identity/resource/verb
 matrix, lab authorization/recovery, admission/native baseline, client/provider
 disclosure, budgets/stop rules, secret custody/cleanup, and response/maintenance
 ownership. They are reviewed external documents, not self-executing authority.
-Every mandatory pilot case and every selected conditional/future case must be
-planned. Trial counts are explicitly 1..64 per required variant; no numeric
+For integrated acceptance, every mandatory pilot case and every selected
+conditional/future case must be planned. Trial counts are explicitly 1..64 per required variant; no numeric
 acceptance values are silently chosen for the operator.
+The checker refuses minimum/maximum fields that the specific case would not
+evaluate, including a known metric supplied in the wrong direction. A spending
+or revocation stop rule outside that case needs its own declared enforcer and
+observations; adding a number to a different case does not establish a limit.
+
+The offline `pilot_preflight` development example checks only the frozen plan
+and its referenced input artifacts. Integrated is the default. Explicit
+`--purpose provider-feasibility` checks exactly the required R0/L0/C0 cases,
+without extensions; it is not an integrated plan or an accepted gate. Both
+modes use the same bounded loader and account check, and neither reads runs.
+Integrated replay refuses feasibility plans, unfinished drafts and old v1 plans.
+The run and observation schemas remain at v1; both continue to bind the exact (now account-specific)
+plan bytes. Structural validation does not authenticate declarations.
 
 Each variant binds exact profile and workload artifacts. Standalone/composed
 endpoint and native/equivalent-native/Shield comparison variants must retain
@@ -1040,6 +1089,12 @@ the same workload. Each run record binds the plan digest and case to its exact
 trial list. Trials bind unique non-nil run IDs, variant, profile/workload
 digests, timestamps after plan freeze and before expiry, and an observation.
 Run IDs cannot be reused across required predecessor records.
+For each required edge, the earliest dependent trial must start strictly after
+the latest reported completion among all prerequisite cases, variants and trials.
+Selected conditional cases count at their catalog gate. A shared Unix second
+does not establish which event came first. Independent branches need not be
+serialized. This checks reported trial chronology, not clock synchronization,
+reviewer identity, time of human sign-off or permission to begin a later stage.
 
 Observations bind run/case/variant/plan/profile, subject and observer principals
 and distinct trust domains, continuous coverage of the complete trial interval,
@@ -1048,6 +1103,24 @@ numeric measurements, and 1..16 non-secret raw-evidence artifacts. Invalid,
 skipped, unknown, already-native-blocked, synthetic-source, missing or gapped
 observations cannot qualify. Actual raw records must substantiate the producer's
 claims, not merely contain success-shaped fields.
+
+For pilot_c0_provider_gate the selected workload must be Direct File v1:
+account class, distinct non-secret UUID aliases for realm, runtime and witness
+credential instances and resources A/B, plus the distinct expected SHA-256 of
+A, B and the proposed write. The observation's direct_file_control refers to
+one of its raw artifacts; separate grant/eligibility evidence is still needed.
+The redacted capture binds account, plan and workload digests. Each of five
+ordered samples binds the run, realm, credential and resource alias, distinct
+provider request ID, Unix epoch milliseconds, source and operation. Time must
+fall inside the trial's seconds-based bounds; elapsed_ms cannot be shorter
+than the observed span. Request IDs cannot be reused across that case's trials.
+Each operation is a fresh direct request using the declared credential instance.
+For reads, hash the final bytes, not a redirect, cached body or fetch using
+previously issued download authority. For denials,
+retain status and the provider's error code, not an error page or authorization
+header. See README.md for the required observations. These checks do not
+authenticate the source, prove grant causality, or demonstrate cutoff of any
+capability. A differently shaped provider result needs review, not relabeling.
 
 Counts are checked sums; timing/size/cost measurements are per-variant maxima.
 Overflow fails rather than wrapping/saturating. Utility requires a positive
@@ -1372,12 +1445,16 @@ requirements first.
 4. Generate a template with the exact binary that will run:
 
    ```powershell
-   & $shield template --output .\pilot-profile.json
+   & $shield template --graph-account managed --output .\pilot-profile.json
    ```
 
    Include `--protected-verifier` now if that mode is selected; do not edit an
    enrolled profile to enable it later. Provision the verifier separately after
    the owned App Control policy is active and before daily-user verification.
+   New enrollments require an explicit account in the v2 template. Only
+   already-frozen v1 profiles retain their old digest and implicit managed
+   adapter. A personal template can enroll for local fixtures, but cannot
+   configure Graph, store a Graph credential, or retrieve a real reference.
 
    As the provisioning operator, fill its `graph` object with actual
    `tenant_id`, `client_id`, `drive_id`, `item_id`, optional
@@ -1416,7 +1493,8 @@ requirements first.
    `endpoint verify` as the daily user before a live task can start.
    Existing or drifted WFP objects are not overwritten or permission-repaired
    automatically; preserve their owned-key evidence for authorized lab recovery.
-8. Use `prepare --note <lab-note> --instruction <task>` without a fixture flag.
+8. Use `prepare --authorized-lab --note <lab-note> --instruction <task>`
+   without a fixture flag, only with separate authorization for that retrieval.
    The broker obtains and bounds the Graph reference before starting a worker,
    checks identity/version around capture, and seals the actual bytes/digest.
    Signed download URLs are not task grants or evidence.
@@ -1436,6 +1514,13 @@ or reboot guarantee. Reinstallation is not a repair for unknown native state.
 
 ## Publication, interruption and evidence
 
+- A standard-user observer can run `observe-note` before approval, after
+  publication or after restore. It reads the named destination rather than
+  the broker journal. Follow-ups bind the same trial, path spelling and opened
+  file identity and compare the bytes with an independently supplied digest.
+  The report omits the path and content. These samples do not authenticate the
+  observer, prove why the bytes changed or cover the time between reads. See
+  README.md for the command, file restrictions and nonzero exit semantics.
 - Publication pins parent handles, locks the original, compares opened-object
   identity/version/content, consumes the exact approval durably, writes in
   place, syncs and reads back. **It is not crash-atomic replacement.**

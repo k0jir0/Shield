@@ -8,21 +8,55 @@ use uuid::Uuid;
 
 use crate::error::{Error, Result, invalid};
 use crate::protocol::{HostMessage, WorkerMessage};
-use crate::state::{Grant, Store, TaskKind};
+use crate::providers::InferenceRequest;
+use crate::state::{Grant, ModelApproval, Store, Task, TaskKind, TaskSpec};
 use crate::{endpoint, network, platform, providers, selftest, util, worker};
 
+struct ModelDisclosure {
+    spec: TaskSpec,
+    start: HostMessage,
+    request: InferenceRequest,
+}
+
+impl ModelDisclosure {
+    fn capture(store: &Store, task: Task) -> Result<Self> {
+        let (note, reference) = store.inputs(&task)?;
+        let spec = task.spec;
+        let request = InferenceRequest::new(&store.profile, &spec.instruction, &note, &reference)?;
+        let start = HostMessage::Start {
+            instruction: spec.instruction.clone(),
+            note,
+            reference,
+        };
+        Ok(Self {
+            spec,
+            start,
+            request,
+        })
+    }
+
+    fn preview(&self) -> Result<serde_json::Value> {
+        Ok(json!({
+            "schema_version": 2, "local_task": self.spec,
+            "provider_request": self.request.preview()?,
+            "warning": "Only provider_request.body is sent as the JSON payload. Local task metadata is review context, not a second payload. Authentication and transport headers are not displayed. Disclosure does not approve publication or prove provider retention."
+        }))
+    }
+
+    fn approval(&self, approved: &str) -> Result<ModelApproval> {
+        let disclosure_sha256 = util::json_digest(&self.preview()?)?;
+        if approved != disclosure_sha256 {
+            return Err(Error::Denied("input-disclosure approval does not bind this exact task, model request and destination".into()));
+        }
+        Ok(ModelApproval {
+            disclosure_sha256,
+            body_sha256: self.request.digest().into(),
+        })
+    }
+}
+
 pub fn disclosure(store: &Store, id: Uuid) -> Result<serde_json::Value> {
-    let task = store.task(id)?;
-    let (note, reference) = store.inputs(&task)?;
-    Ok(json!({
-        "task": task.spec,
-        "model": store.profile.model,
-        "inference_destination": "https://api.openai.com/v1/responses",
-        "provider_storage_request": false,
-        "note": note,
-        "reference": reference,
-        "warning": "Approval discloses these exact bytes to the inference provider. It does not approve publication, prove provider retention policy, or establish integrated protection."
-    }))
+    ModelDisclosure::capture(store, store.task(id)?)?.preview()
 }
 
 pub fn disclosure_digest(store: &Store, id: Uuid) -> Result<String> {
@@ -66,15 +100,14 @@ fn error_code(error: &Error) -> &'static str {
 fn inference(
     store: &mut Store,
     grant: &Grant,
-    parameters: &serde_json::Value,
+    request: &InferenceRequest,
     deadline: Instant,
 ) -> Result<String> {
-    let parameters_digest = util::json_digest(parameters)?;
     let operation = store.reserve_model(
         grant.task_id,
         grant.epoch,
         "single-inference",
-        &parameters_digest,
+        request.digest(),
     )?;
     if operation.replay {
         if operation.state != "succeeded" {
@@ -95,7 +128,7 @@ fn inference(
         .checked_duration_since(Instant::now())
         .ok_or(Error::Deadline)?;
     store.dispatched(operation.id)?;
-    match providers::infer(&store.profile, parameters, remaining) {
+    match providers::infer(&store.profile, request, remaining) {
         Ok(completion) => {
             let text = completion.text;
             if let Err(error) =
@@ -141,32 +174,25 @@ fn inference(
 fn conversation(
     store: &mut Store,
     grant: &Grant,
+    disclosure: &ModelDisclosure,
     process: &mut platform::SandboxProcess,
     receiver: &Receiver<Vec<u8>>,
     deadline: Instant,
 ) -> Result<Vec<u8>> {
-    let task = store.task(grant.task_id)?;
-    let (note, reference) = store.inputs(&task)?;
-    let parameters =
-        providers::inference_parameters(&store.profile, &task.spec.instruction, &note, &reference)?;
     store.authorize(grant.task_id, grant.epoch)?;
     selftest::send(
         process
             .input
             .as_mut()
             .ok_or_else(|| invalid("worker input is closed"))?,
-        &HostMessage::Start {
-            instruction: task.spec.instruction,
-            note,
-            reference,
-        },
+        &disclosure.start,
     )?;
     let mut inference_digest = None;
     for _ in 0..8 {
         store.authorize(grant.task_id, grant.epoch)?;
         match receive(receiver, deadline)? {
             WorkerMessage::Infer {} => {
-                let text = inference(store, grant, &parameters, deadline)?;
+                let text = inference(store, grant, &disclosure.request, deadline)?;
                 store.authorize(grant.task_id, grant.epoch)?;
                 inference_digest = Some(util::digest(text.as_bytes()));
                 selftest::send(
@@ -309,9 +335,8 @@ pub fn run(store: &mut Store, id: Uuid, approved_disclosure_digest: &str) -> Res
             "live execution requires a prepared real-provider task, not a manual fixture".into(),
         ));
     }
-    if approved_disclosure_digest != disclosure_digest(store, id)? {
-        return Err(Error::Denied("input-disclosure approval does not bind this exact task, profile, model, and snapshots".into()));
-    }
+    let disclosure = ModelDisclosure::capture(store, task)?;
+    let approval = disclosure.approval(approved_disclosure_digest)?;
     let worker_path = store.worker_path();
     let boundary = network::verify(store.profile.id, &worker_path, &store.profile.binary_sha256)?;
     let admission = endpoint::active_plan(store)?;
@@ -334,7 +359,7 @@ pub fn run(store: &mut Store, id: Uuid, approved_disclosure_digest: &str) -> Res
             "a required native isolation probe failed; no task input was sent to a worker".into(),
         ));
     }
-    let grant = store.begin(id)?;
+    let grant = store.begin_reviewed(&disclosure.spec, approval)?;
     let deadline =
         Instant::now() + Duration::from_secs(u64::from(store.profile.limits.deadline_seconds));
     let directory = worker_path
@@ -383,7 +408,14 @@ pub fn run(store: &mut Store, id: Uuid, approved_disclosure_digest: &str) -> Res
     let root = store.root.clone();
     let watched_grant = grant.clone();
     let watchdog = thread::spawn(move || watch(root, watched_grant, job, deadline, stopped));
-    let result = match conversation(store, &grant, &mut process, &receiver, deadline) {
+    let result = match conversation(
+        store,
+        &grant,
+        &disclosure,
+        &mut process,
+        &receiver,
+        deadline,
+    ) {
         Err(error) => match process.terminate() {
             Ok(()) => Err(error),
             Err(termination) => Err(Error::Unknown(format!(
@@ -605,34 +637,58 @@ mod tests {
         }
         let mut store = Store::initialize(&directory.path().join("state"), profile).unwrap();
         let id = store
-            .prepare(
-                kind,
-                &note,
-                "edit note".into(),
-                b"reference",
-                crate::state::Reference {
-                    provider: if kind == TaskKind::Live {
-                        "microsoft_graph"
-                    } else {
-                        "manual_lab_fixture"
-                    }
-                    .into(),
-                    resource: if kind == TaskKind::Live {
-                        "drive/reference"
-                    } else {
-                        "fixture"
-                    }
-                    .into(),
-                    version: None,
-                    sha256: util::digest(b"reference"),
-                    bytes: 9,
-                },
-            )
+            .prepare(kind, &note, "edit note".into(), |_| {
+                Ok((
+                    b"reference".to_vec(),
+                    crate::state::Reference {
+                        provider: if kind == TaskKind::Live {
+                            "microsoft_graph"
+                        } else {
+                            "manual_lab_fixture"
+                        }
+                        .into(),
+                        resource: if kind == TaskKind::Live {
+                            "drive/reference"
+                        } else {
+                            "fixture"
+                        }
+                        .into(),
+                        version: None,
+                        sha256: util::digest(b"reference"),
+                        bytes: 9,
+                    },
+                ))
+            })
             .unwrap();
         if kind == TaskKind::Live {
-            store.begin(id).unwrap();
+            store.begin_fixture(id).unwrap();
         }
         (directory, store, id)
+    }
+
+    #[test]
+    fn disclosure_uses_only_the_captured_worker_inputs_and_provider_body_after_review() {
+        let (_dir, mut store, id) = cancellation_fixture(TaskKind::ManualLab);
+        let captured = ModelDisclosure::capture(&store, store.task(id).unwrap()).unwrap();
+        let preview = captured.preview().unwrap();
+        let digest = util::json_digest(&preview).unwrap();
+        assert!(captured.approval(captured.request.digest()).is_err());
+        assert_eq!(
+            captured.approval(&digest).unwrap().body_sha256,
+            preview["provider_request"]["body_sha256"]
+        );
+
+        store.profile.limits.output_tokens_per_call -= 1;
+        let changed = ModelDisclosure::capture(&store, store.task(id).unwrap()).unwrap();
+        assert_ne!(changed.request.digest(), captured.request.digest());
+        assert!(changed.approval(&digest).is_err());
+        std::fs::write(store.task_directory(id).join("reference.txt"), b"new bytes").unwrap();
+        assert!(ModelDisclosure::capture(&store, store.task(id).unwrap()).is_err());
+        assert_eq!(captured.preview().unwrap(), preview);
+        assert!(
+            matches!(&captured.start, HostMessage::Start { instruction, note, reference }
+            if instruction == "edit note" && note == "owned inert note" && reference == "reference")
+        );
     }
 
     #[test]

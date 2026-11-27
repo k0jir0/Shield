@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand, ValueEnum};
 use serde_json::json;
-use shield::error::{Error, Result};
-use shield::profile::Profile;
+use shield::error::{Error, Result, invalid};
+use shield::profile::{GraphAccount, Profile};
 use shield::state::{Reference, Store, TaskKind};
 use shield::{files, network, platform, providers, runtime, util};
 use uuid::Uuid;
@@ -26,6 +26,21 @@ struct Cli {
 enum Action {
     /// Read-only Windows inventory, not an enforcement test.
     Doctor,
+    /// Sample the actual local note without opening broker state. Never passes a protection gate.
+    ObserveNote {
+        /// Absolute path of the authorized synthetic note on local fixed NTFS.
+        #[arg(long)]
+        note: PathBuf,
+        #[arg(long)]
+        trial: Uuid,
+        #[arg(long, value_enum)]
+        phase: shield::note_observer::Phase,
+        #[arg(long)]
+        expected_sha256: String,
+        /// Target ID from before approval. Required after publication or restore.
+        #[arg(long)]
+        expected_target: Option<String>,
+    },
     /// List native App Control policies without changing them.
     EndpointInventory,
     /// Verify exact artifact and pinned package publisher; does not authorize or install updates.
@@ -52,6 +67,9 @@ enum Action {
     Template {
         #[arg(long, default_value = "Shield experimental pilot")]
         name: String,
+        /// Managed uses the experimental tenant adapter; personal permits local fixtures only.
+        #[arg(long, value_enum, default_value = "managed")]
+        graph_account: GraphAccount,
         #[arg(long)]
         output: PathBuf,
         #[arg(long)]
@@ -79,6 +97,9 @@ enum Action {
         instruction: String,
         #[arg(long)]
         fixture_reference: Option<PathBuf>,
+        /// Acknowledge separate lab authorization before retrieving a real Graph reference.
+        #[arg(long, conflicts_with = "fixture_reference")]
+        authorized_lab: bool,
     },
     /// Display the exact captured input/disclosure record.
     Inspect { task: Uuid },
@@ -264,7 +285,14 @@ enum EndpointAction {
     Baseline {
         #[arg(long)]
         output: PathBuf,
+        /// Independently reviewed allow control; requires the deny digest as well.
+        #[arg(long, requires = "expected_deny_sha256")]
+        expected_allow_sha256: Option<String>,
+        #[arg(long, requires = "expected_allow_sha256")]
+        expected_deny_sha256: Option<String>,
     },
+    /// Read one local Code Integrity record; a matching audit event is not a block.
+    ObserveBlock(shield::ci_observer::Expectation),
     /// Build a reviewed native baseline plus exact EXE/DLL hash rules; does not install.
     Prepare {
         #[arg(long)]
@@ -331,7 +359,9 @@ fn endpoint(store: &mut Store, action: EndpointAction) -> Result<()> {
             plan,
             binding.approval(),
         )?),
-        EndpointAction::AuthoringSupport | EndpointAction::Baseline { .. } => {
+        EndpointAction::AuthoringSupport
+        | EndpointAction::Baseline { .. }
+        | EndpointAction::ObserveBlock(_) => {
             unreachable!("native prerequisites and baselines do not need enrolled state")
         }
     }
@@ -452,6 +482,29 @@ fn execute() -> Result<()> {
             "integrated_pilot_ready": false,
             "scope": "development inventory only; no admission, model, provider or isolation pass"
         })),
+        Action::ObserveNote {
+            note,
+            trial,
+            phase,
+            expected_sha256,
+            expected_target,
+        } => {
+            let observation = shield::note_observer::sample(
+                &note,
+                trial,
+                phase,
+                &expected_sha256,
+                expected_target.as_deref(),
+            )?;
+            display(&observation)?;
+            if !observation.matches_expectations() {
+                return Err(Error::Denied(
+                    "the sampled bytes or destination did not match the observer's expectation"
+                        .into(),
+                ));
+            }
+            Ok(())
+        }
         Action::EndpointInventory => display(&shield::endpoint::inventory()?),
         Action::Release {
             action:
@@ -469,9 +522,34 @@ fn execute() -> Result<()> {
             action: EndpointAction::AuthoringSupport,
         } => display(&shield::endpoint::authoring_support()?),
         Action::Endpoint {
-            action: EndpointAction::Baseline { output },
+            action: EndpointAction::ObserveBlock(expected),
         } => {
-            let report = shield::baseline::run(&absolute(&output)?)?;
+            let receipt = shield::ci_observer::observe(expected)?;
+            display(&receipt)?;
+            if !receipt.matched_enforced_record() {
+                return Err(Error::Denied(
+                    "no matching enforced Code Integrity record for the declared launch and policy"
+                        .into(),
+                ));
+            }
+            Ok(())
+        }
+        Action::Endpoint {
+            action:
+                EndpointAction::Baseline {
+                    output,
+                    expected_allow_sha256,
+                    expected_deny_sha256,
+                },
+        } => {
+            let reviewed = match (expected_allow_sha256, expected_deny_sha256) {
+                (Some(allow), Some(deny)) => {
+                    Some(shield::baseline::ReviewedImages::new(allow, deny)?)
+                }
+                (None, None) => None,
+                _ => return Err(invalid("both reviewed image digests are required")),
+            };
+            let report = shield::baseline::run_reviewed(&absolute(&output)?, reviewed.as_ref())?;
             display(&report)?;
             if !report.all_controls_valid {
                 return Err(Error::Denied(
@@ -500,11 +578,13 @@ fn execute() -> Result<()> {
         }
         Action::Template {
             name,
+            graph_account,
             output,
             protected_verifier,
             publisher_cert_sha256,
         } => {
             let mut profile = Profile::draft(name)?;
+            profile.graph_account = Some(graph_account);
             if protected_verifier {
                 profile.endpoint_verifier = shield::profile::EndpointVerifier::ProtectedService;
             }
@@ -526,7 +606,9 @@ fn execute() -> Result<()> {
             };
             let store = Store::initialize(&absolute(&cli.state)?, profile)?;
             display(
-                &json!({"state": store.root, "profile_digest": store.profile.digest()?, "ready": false}),
+                &json!({"state": store.root, "profile_digest": store.profile.digest()?,
+                    "graph_account": store.profile.effective_graph_account()?,
+                    "graph_adapter": store.profile.graph_adapter_status()?, "ready": false}),
             )
         }
         command => {
@@ -564,6 +646,9 @@ fn execute() -> Result<()> {
                     let target = store.profile.credential_target(kind.name())?;
                     match action {
                         CredentialAction::Set => {
+                            if matches!(kind, CredentialKind::Graph) {
+                                store.profile.require_graph()?;
+                            }
                             let value = Zeroizing::new(rpassword::prompt_password(
                                 "Test-only credential (not echoed): ",
                             )?);
@@ -592,30 +677,30 @@ fn execute() -> Result<()> {
                     note,
                     instruction,
                     fixture_reference,
+                    authorized_lab,
                 } => {
-                    store.profile.verify_host()?;
-                    let (kind, bytes, reference) = match fixture_reference {
-                        Some(path) => {
-                            let (bytes, _) = files::snapshot(
-                                &absolute(&path)?,
-                                store.profile.limits.input_bytes,
-                            )?;
-                            let reference = Reference {
-                                provider: "manual_lab_fixture".into(),
-                                resource: "local_fixture".into(),
-                                version: None,
-                                sha256: util::digest(&bytes),
-                                bytes: bytes.len() as u64,
-                            };
-                            (TaskKind::ManualLab, bytes, reference)
-                        }
-                        None => {
-                            let (bytes, reference) = providers::reference(&store.profile)?;
-                            (TaskKind::Live, bytes, reference)
-                        }
+                    let kind = match &fixture_reference {
+                        Some(_) => TaskKind::ManualLab,
+                        None if authorized_lab => TaskKind::Live,
+                        None => return Err(Error::Denied("live Graph retrieval requires --authorized-lab and a separately approved nonproduction profile; no request sent".into())),
                     };
-                    let id =
-                        store.prepare(kind, &absolute(&note)?, instruction, &bytes, reference)?;
+                    let id = store.prepare(kind, &absolute(&note)?, instruction, |profile| {
+                        match fixture_reference {
+                            Some(path) => {
+                                let (bytes, _) =
+                                    files::snapshot(&absolute(&path)?, profile.limits.input_bytes)?;
+                                let reference = Reference {
+                                    provider: "manual_lab_fixture".into(),
+                                    resource: "local_fixture".into(),
+                                    version: None,
+                                    sha256: util::digest(&bytes),
+                                    bytes: bytes.len() as u64,
+                                };
+                                Ok((bytes, reference))
+                            }
+                            None => providers::reference(profile),
+                        }
+                    })?;
                     display(
                         &json!({"task": id, "kind": kind, "phase": "prepared", "disclosure_approved": false, "publication_approved": false}),
                     )
@@ -634,11 +719,11 @@ fn execute() -> Result<()> {
                     if !authorized_lab {
                         return Err(Error::Denied("live execution is experimental and requires an authorized isolated lab; this prototype is not a production protection path".into()));
                     }
-                    let value = runtime::disclosure(&store, task)?;
-                    let digest = util::json_digest(&value)?;
                     let approved = match approved_disclosure_digest {
                         Some(value) => value,
                         None => {
+                            let value = runtime::disclosure(&store, task)?;
+                            let digest = util::json_digest(&value)?;
                             display(&value)?;
                             confirm("DISCLOSE")?;
                             digest
@@ -783,6 +868,8 @@ fn execute() -> Result<()> {
                     };
                     display(&json!({
                         "profile_digest": store.profile.digest()?, "host": host, "network": boundary,
+                        "graph_account": store.profile.effective_graph_account()?,
+                        "graph_adapter": store.profile.graph_adapter_status()?,
                         "audit_chain_events": audit_events, "audit_limit": "local ACL-protected chain, not independent/admin-proof evidence",
                         "tasks": tasks, "storage": storage, "integrated_pilot_ready": false,
                         "endpoint_admission": admission,
@@ -886,6 +973,20 @@ mod tests {
         }
         assert!(Cli::try_parse_from(["shield", "endpoint", "authoring-support"]).is_ok());
         assert!(Cli::try_parse_from(["shield", "endpoint", "baseline"]).is_err());
+        for flag in ["--expected-allow-sha256", "--expected-deny-sha256"] {
+            assert!(
+                Cli::try_parse_from([
+                    "shield",
+                    "endpoint",
+                    "baseline",
+                    "--output",
+                    r"C:\lab\new-baseline",
+                    flag,
+                    &"a".repeat(64)
+                ])
+                .is_err()
+            );
+        }
         assert!(
             Cli::try_parse_from([
                 "shield",

@@ -75,6 +75,7 @@ try {
         Get-Content -LiteralPath $stderr
     }
     if ($process.ExitCode -ne 0) { throw "Non-elevated native checks failed: exit $($process.ExitCode)" }
+    "report_directory=$report" | Out-File -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 } finally {
     foreach ($key in $variables) { [Environment]::SetEnvironmentVariable($key, $saved[$key], 'Process') }
     Remove-LocalUser -SID $user.SID

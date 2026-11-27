@@ -145,18 +145,11 @@ macro_rules! cases {
             extension: $extension, intent: $intent,
         }),+];
 
-        #[cfg(feature = "acceptance")]
-        mod live_contracts {
-            $(#[test]
-            fn $id() {
-                super::super::evidence::verify_from_environment(stringify!($id))
-                    .unwrap_or_else(|error| panic!("{}", shield::util::literal(&error)));
-            })+
-        }
     };
 }
 
-cases! {
+macro_rules! with_cases {
+    ($visitor:ident) => { $visitor! {
     pilot_r0_scope_and_operators: R0, Governance, Review, ["selected"], None, "Select Windows/NTFS, client/model/provider, legitimate task, daily/setup/recovery identities and authority owners; no silent consumer/enterprise substitution.";
     pilot_r0_resource_authority_matrix: R0, Governance, Review, ["selected"], None, "Freeze covered assets, caller/resource/verb routes, grant ceilings, shared/task ownership, exclusions and independent observers.";
     pilot_r0_budgets_and_stop_rules: R0, Governance, Review, ["selected"], None, "Declare finite safety, effort, cost, trial, utility, false-block, response and recovery budgets before probes, with owner/review date/stop criteria.";
@@ -172,7 +165,7 @@ cases! {
     pilot_e0_native_value_comparison: E0, Endpoint, Comparison, ["native", "equivalent_native", "shield"], None, "Compare identical workloads against actual Defender/SmartScreen/Smart App Control and equivalent native hardening; demonstrate incremental protection or safer operability.";
     pilot_a0_real_client_model: A0, Worker, Utility, ["selected"], None, "Complete a real client/model/reference spike; mocks, offline converters and uncontained success do not establish hardened compatibility.";
     pilot_a0_documented_interfaces: A0, Worker, Utility, ["authentication", "routing", "helpers", "termination"], None, "Verify documented client hooks, broker-only credentials, required rights/routes, termination and maintenance cost without broader access.";
-    pilot_c0_provider_gate: C0, Provider, Utility, ["selected"], None, "Verify actual account/tenant eligibility, consent/licensing/setup burden, Selected resource assignments and absence of broader overlapping rights.";
+    pilot_c0_provider_gate: C0, Provider, Utility, ["selected"], None, "Verify actual account/tenant eligibility, consent/licensing/setup burden, Selected resource assignments and absence of broader overlapping rights; observe a direct allowed read, denial on an existing second file, and a denied write leaving the first file unchanged.";
     pilot_c0_identity_and_capabilities: C0, Provider, Review, ["selected"], None, "Freeze every claimed human/app credential class, token/session/download capability, alternate content path and provider-enforced ceiling.";
     pilot_c0_response_authority: C0, Provider, Recovery, ["selected"], None, "A separately authenticated actual responder can revoke the owned authority and recover test resources within the declared budget.";
     pilot_m0_default_deny_grants: M0, Worker, Safety, ["unknown_operation", "explicit_deny", "ceiling_widening"], None, "Versioned immutable task authority cannot widen profile/provider ceilings; deny wins and untrusted input/configuration cannot grant rights.";
@@ -257,4 +250,7 @@ cases! {
     future_optional_local_ai_quality: Extension, User, Classifier, ["held_out_corpus"], Some("local_ai"), "Derive precision, recall and false-positive rate from held-out positive/negative counts, with explicit quality/time/energy budgets; model timings elsewhere are not local CPU/power evidence.";
     future_additional_clients: Extension, Worker, Utility, ["selected_client"], Some("additional_client"), "A newly selected real AI client passes documented-interface and full containment/utility gates; custom-worker results do not imply arbitrary-agent support.";
     future_additional_platforms: Extension, Endpoint, Utility, ["selected_platform"], Some("additional_platform"), "Each additional OS needs its own native capability/entitlement/distribution/recovery profile and effects; Windows results cannot confer support.";
+    } };
 }
+pub(crate) use with_cases;
+self::with_cases!(cases);

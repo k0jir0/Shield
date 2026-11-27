@@ -4,3 +4,5 @@
 *.db-shm
 *.db-wal
 *.secret
+shield-managed.draft.json
+shield-personal.draft.json

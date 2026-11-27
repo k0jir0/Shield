@@ -1,17 +1,25 @@
 use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result, invalid};
 
-pub fn now() -> Result<u64> {
+fn since_epoch() -> Result<Duration> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|value| value.as_secs())
         .map_err(|_| invalid("system clock is before the Unix epoch"))
+}
+
+pub fn now() -> Result<u64> {
+    Ok(since_epoch()?.as_secs())
+}
+
+pub(crate) fn now_ms() -> Result<u64> {
+    u64::try_from(since_epoch()?.as_millis())
+        .map_err(|_| invalid("system clock exceeds the Unix millisecond range"))
 }
 
 pub fn digest(bytes: &[u8]) -> String {

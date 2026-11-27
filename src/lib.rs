@@ -1,8 +1,10 @@
 pub mod baseline;
+pub mod ci_observer;
 pub mod endpoint;
 pub mod error;
 pub mod files;
 pub mod network;
+pub mod note_observer;
 pub mod platform;
 pub mod profile;
 pub mod protocol;

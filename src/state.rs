@@ -189,6 +189,13 @@ pub struct TaskSpec {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ModelApproval {
+    pub disclosure_sha256: String,
+    pub body_sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Grant {
     pub id: Uuid,
     pub task_id: Uuid,
@@ -199,6 +206,8 @@ pub struct Grant {
     pub reference_sha256: String,
     pub model: String,
     pub inference_destination: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_approval: Option<ModelApproval>,
     pub expires_at: u64,
     pub max_calls: u32,
 }
@@ -342,6 +351,33 @@ fn authorize(task: &Task, epoch: Uuid, profile: &str) -> Result<()> {
     Ok(())
 }
 
+fn require_approved_body(task: &Task, digest: &str) -> Result<()> {
+    if !util::is_sha256(digest)
+        || !task.grant.as_ref().is_some_and(|grant| {
+            grant.task_id == task.spec.id
+                && grant.epoch == task.epoch
+                && grant.model_approval.as_ref().is_some_and(|approval| {
+                    approval.body_sha256 == digest && util::is_sha256(&approval.disclosure_sha256)
+                })
+        })
+    {
+        return Err(Error::Denied(
+            "inference body does not match the reviewed disclosure in the current grant".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn require_task_slot(connection: &Connection) -> Result<()> {
+    let count: u64 = connection.query_row("SELECT count(*) FROM tasks", [], |row| row.get(0))?;
+    if count >= 128 {
+        return Err(Error::Quota(
+            "this bounded state directory permits at most 128 retained tasks".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn configure_journal(connection: &Connection) -> Result<()> {
     connection.busy_timeout(Duration::from_secs(2))?;
     let page_bytes: u64 = connection.query_row("PRAGMA page_size", [], |row| row.get(0))?;
@@ -379,6 +415,11 @@ impl Store {
             return Err(Error::Denied(
                 "initialize private runtime state as its unelevated owner, not an administrator"
                     .into(),
+            ));
+        }
+        if profile.schema_version != crate::profile::PROFILE_SCHEMA_VERSION {
+            return Err(invalid(
+                "new enrollment requires an account-bound v2 profile; generate and review a new template",
             ));
         }
         profile.verify_host()?;
@@ -701,17 +742,26 @@ impl Store {
         kind: TaskKind,
         note: &Path,
         instruction: String,
-        reference_bytes: &[u8],
-        reference: Reference,
+        load_reference: impl FnOnce(&Profile) -> Result<(Vec<u8>, Reference)>,
     ) -> Result<Uuid> {
         self.profile.verify_host()?;
+        let graph = match kind {
+            TaskKind::Live => Some(self.profile.require_graph()?),
+            TaskKind::ManualLab => None,
+        };
         if instruction.is_empty() || instruction.len() > 4096 {
             return Err(invalid(
                 "task instructions must contain 1..4096 UTF-8 bytes",
             ));
         }
         util::text(instruction.as_bytes())?;
-        util::text(reference_bytes)?;
+        require_task_slot(&self.connection)?;
+        let limit = self.profile.limits.input_bytes;
+        let (note_bytes, original) = files::snapshot(note, limit)?;
+
+        // Never hold a transaction or lock out the user's editor across provider I/O.
+        let (bytes, reference) = load_reference(&self.profile)?;
+        let reference_bytes = bytes.as_slice();
         if reference_bytes.len() as u64 > self.profile.limits.input_bytes
             || reference.sha256 != util::digest(reference_bytes)
             || reference.bytes != reference_bytes.len() as u64
@@ -720,8 +770,8 @@ impl Store {
                 "reference snapshot does not match its digest or bound",
             ));
         }
-        if kind == TaskKind::Live {
-            let graph = self.profile.require_graph()?;
+        util::text(reference_bytes)?;
+        if let Some(graph) = graph {
             if reference.provider != "microsoft_graph"
                 || reference.resource != format!("{}/{}", graph.drive_id, graph.item_id)
             {
@@ -734,7 +784,13 @@ impl Store {
                 "manual laboratory tasks need explicit fixture provenance",
             ));
         }
-        let (note_bytes, original) = files::snapshot(note, self.profile.limits.input_bytes)?;
+        self.profile.verify_host()?;
+        let (_note_pin, current) = files::pin(note, limit)?;
+        if current != original {
+            return Err(Error::Denied(
+                "selected note changed during reference retrieval; no task prepared".into(),
+            ));
+        }
         let id = Uuid::new_v4();
         let spec = TaskSpec {
             id,
@@ -749,13 +805,7 @@ impl Store {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let count: u64 =
-            transaction.query_row("SELECT count(*) FROM tasks", [], |row| row.get(0))?;
-        if count >= 128 {
-            return Err(Error::Quota(
-                "this bounded state directory permits at most 128 retained tasks".into(),
-            ));
-        }
+        require_task_slot(&transaction)?;
         transaction.execute(
             "INSERT INTO tasks(id,spec,phase,epoch) VALUES(?1,?2,'preparing',?3)",
             params![
@@ -813,8 +863,30 @@ impl Store {
         ))
     }
 
-    pub fn begin(&mut self, id: Uuid) -> Result<Grant> {
+    #[cfg(test)]
+    pub(crate) fn begin_fixture(&mut self, id: Uuid) -> Result<Grant> {
+        self.begin_reviewed(
+            &self.task(id)?.spec,
+            ModelApproval {
+                disclosure_sha256: util::digest(b"fixture disclosure"),
+                body_sha256: util::digest(b"parameters"),
+            },
+        )
+    }
+
+    pub(crate) fn begin_reviewed(
+        &mut self,
+        reviewed: &TaskSpec,
+        approval: ModelApproval,
+    ) -> Result<Grant> {
         self.profile.verify_host()?;
+        if !util::is_sha256(&approval.disclosure_sha256) || !util::is_sha256(&approval.body_sha256)
+        {
+            return Err(invalid(
+                "model approval requires two canonical SHA-256 digests",
+            ));
+        }
+        let id = reviewed.id;
         let digest = self.profile.digest()?;
         let transaction = self
             .connection
@@ -826,6 +898,11 @@ impl Store {
         {
             return Err(Error::Denied(
                 "only a prepared live task in the current profile may start".into(),
+            ));
+        }
+        if util::json_digest(&task.spec)? != util::json_digest(reviewed)? {
+            return Err(Error::Denied(
+                "task changed after disclosure review; no grant issued".into(),
             ));
         }
         let active: u64 = transaction.query_row(
@@ -847,7 +924,8 @@ impl Store {
             note_sha256: task.spec.original.sha256,
             reference_sha256: task.spec.reference.sha256,
             model: self.profile.model.clone(),
-            inference_destination: "https://api.openai.com/v1/responses".into(),
+            inference_destination: crate::providers::MODEL_DESTINATION.into(),
+            model_approval: Some(approval),
             expires_at: util::now()? + u64::from(self.profile.limits.deadline_seconds),
             max_calls: self.profile.limits.model_calls_per_task,
         };
@@ -892,6 +970,7 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let task = task_from_connection(&transaction, id)?;
         authorize(&task, epoch, &profile_digest)?;
+        require_approved_body(&task, parameters_digest)?;
         let existing: Option<(String, String, String)> = transaction.query_row(
             "SELECT id,state,parameters_digest FROM operations WHERE task=?1 AND request_key=?2",
             params![id.to_string(), request_key],
@@ -955,10 +1034,10 @@ impl Store {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (id, kind): (String, String) = transaction.query_row(
-            "SELECT task,kind FROM operations WHERE id=?1",
+        let (id, kind, digest): (String, String, String) = transaction.query_row(
+            "SELECT task,kind,parameters_digest FROM operations WHERE id=?1",
             [operation.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
         let id = Uuid::parse_str(&id).map_err(|_| invalid("corrupt operation task identifier"))?;
         let task = task_from_connection(&transaction, id)?;
@@ -968,6 +1047,7 @@ impl Store {
                 .as_ref()
                 .ok_or_else(|| Error::Denied("inference has no task grant".into()))?;
             authorize(&task, grant.epoch, &self.profile.digest()?)?;
+            require_approved_body(&task, &digest)?;
         } else {
             let valid: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM approvals WHERE used_by=?1 AND task=?2 AND expires_at>?3)",
@@ -1304,11 +1384,13 @@ impl Store {
     }
 
     pub fn cached_model_result(&self, id: Uuid, epoch: Uuid, operation: Uuid) -> Result<String> {
-        self.authorize(id, epoch)?;
-        let expected: Option<String> = self.connection.query_row(
-            "SELECT result_digest FROM operations WHERE id=?1 AND task=?2 AND kind='inference' AND state='succeeded'",
-            params![operation.to_string(), id.to_string()], |row| row.get(0),
+        let task = self.task(id)?;
+        authorize(&task, epoch, &self.profile.digest()?)?;
+        let (expected, body): (Option<String>, String) = self.connection.query_row(
+            "SELECT result_digest,parameters_digest FROM operations WHERE id=?1 AND task=?2 AND kind='inference' AND state='succeeded'",
+            params![operation.to_string(), id.to_string()], |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
+        require_approved_body(&task, &body)?;
         let bytes = util::read_bounded(
             File::open(
                 self.task_directory(id)
@@ -1684,6 +1766,15 @@ mod tests {
             });
         }
         let mut store = Store::initialize(&directory.path().join("state"), profile).unwrap();
+        let id = store
+            .prepare(kind, &note, "edit note".into(), |_| {
+                Ok(test_reference(kind))
+            })
+            .unwrap();
+        (directory, store, id)
+    }
+
+    fn test_reference(kind: TaskKind) -> (Vec<u8>, Reference) {
         let reference = Reference {
             provider: if kind == TaskKind::Live {
                 "microsoft_graph"
@@ -1701,10 +1792,114 @@ mod tests {
             sha256: util::digest(b"reference"),
             bytes: 9,
         };
+        (b"reference".to_vec(), reference)
+    }
+
+    #[test]
+    fn prepare_invalid_local_inputs_never_call_the_reference_loader() {
+        let (dir, mut store, _) = setup(TaskKind::Live, 1);
+        let audit = store.verify_audit().unwrap();
+        let note = dir.path().join("note.txt");
+        let forbidden = |_: &Profile| panic!("invalid local input reached reference retrieval");
+        for instruction in [String::new(), "a".repeat(4097), "a\0b".into()] {
+            assert!(matches!(
+                store.prepare(TaskKind::Live, &note, instruction, forbidden),
+                Err(Error::Invalid(_))
+            ));
+        }
+        let limit = store.profile.limits.input_bytes as usize;
+        for bytes in [vec![b'a'; limit + 1], vec![0xff], b"a\0b".to_vec()] {
+            std::fs::write(&note, bytes).unwrap();
+            assert!(matches!(
+                store.prepare(TaskKind::Live, &note, "edit".into(), forbidden),
+                Err(Error::Invalid(_))
+            ));
+        }
+        std::fs::remove_file(&note).unwrap();
+        assert!(matches!(
+            store.prepare(TaskKind::Live, &note, "edit".into(), forbidden),
+            Err(Error::Io(_))
+        ));
+        assert_eq!(store.tasks().unwrap().len(), 1);
+        assert_eq!(store.verify_audit().unwrap(), audit);
+    }
+
+    #[test]
+    fn prepare_detects_edits_and_same_content_replacements_during_retrieval() {
+        let (dir, mut store, _) = setup(TaskKind::Live, 1);
+        let audit = store.verify_audit().unwrap();
+        let note = dir.path().join("note.txt");
+        for replace in [false, true] {
+            let result = store.prepare(TaskKind::Live, &note, "edit".into(), |_| {
+                if replace {
+                    std::fs::rename(&note, dir.path().join("saved.txt"))?;
+                }
+                std::fs::write(&note, b"edited bytes")?;
+                Ok(test_reference(TaskKind::Live))
+            });
+            assert!(
+                matches!(result, Err(Error::Denied(reason)) if reason.contains("selected note changed"))
+            );
+            assert_eq!(std::fs::read(&note).unwrap(), b"edited bytes");
+        }
+        assert_eq!(store.tasks().unwrap().len(), 1);
+        assert_eq!(store.verify_audit().unwrap(), audit);
+        let (_, expected) = files::snapshot(&note, store.profile.limits.input_bytes).unwrap();
         let id = store
-            .prepare(kind, &note, "edit note".into(), b"reference", reference)
+            .prepare(TaskKind::Live, &note, "edit".into(), |_| {
+                Ok(test_reference(TaskKind::Live))
+            })
             .unwrap();
-        (directory, store, id)
+        let task = store.task(id).unwrap();
+        assert_eq!(task.phase, "prepared");
+        assert!(task.grant.is_none());
+        assert_eq!(task.spec.original, expected);
+        assert_eq!(
+            store.inputs(&task).unwrap(),
+            ("edited bytes".into(), "reference".into())
+        );
+    }
+
+    #[test]
+    fn prepare_checks_task_capacity_before_loading_and_in_the_insert_transaction() {
+        let (dir, mut store, first) = setup(TaskKind::Live, 1);
+        let mut spec = store.task(first).unwrap().spec;
+        let tx = store.connection.transaction().unwrap();
+        for _ in 1..127 {
+            spec.id = Uuid::new_v4();
+            tx.execute(
+                "INSERT INTO tasks(id,spec,phase,epoch) VALUES(?1,?2,'closed',?3)",
+                params![
+                    spec.id.to_string(),
+                    serde_json::to_string(&spec).unwrap(),
+                    Uuid::new_v4().to_string()
+                ],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+        let mut other = Store::open(&store.root).unwrap();
+        let note = dir.path().join("note.txt");
+        let before = store.verify_audit().unwrap();
+        let result = store.prepare(TaskKind::Live, &note, "edit".into(), |_| {
+            other.prepare(TaskKind::ManualLab, &note, "last slot".into(), |_| {
+                Ok(test_reference(TaskKind::ManualLab))
+            })?;
+            Ok(test_reference(TaskKind::Live))
+        });
+        assert!(matches!(result, Err(Error::Quota(_))));
+        assert!(matches!(
+            store.prepare(TaskKind::Live, &note, "edit".into(), |_| panic!(
+                "already full before retrieval"
+            )),
+            Err(Error::Quota(_))
+        ));
+        assert_eq!(store.tasks().unwrap().len(), 128);
+        assert_eq!(
+            std::fs::read_dir(store.root.join("tasks")).unwrap().count(),
+            2
+        );
+        assert_eq!(store.verify_audit().unwrap(), before + 2);
     }
 
     #[test]
@@ -1927,7 +2122,7 @@ mod tests {
     #[test]
     fn segmented_audit_never_refunds_allowances_or_replays_publication_authority() {
         let (_directory, mut store, id) = setup(TaskKind::Live, 1);
-        let grant = store.begin(id).unwrap();
+        let grant = store.begin_fixture(id).unwrap();
         let digest = util::digest(b"parameters");
         store
             .reserve_model(id, grant.epoch, "request", &digest)
@@ -2121,9 +2316,106 @@ mod tests {
     }
 
     #[test]
+    fn changed_task_or_body_cannot_start_or_spend_reviewed_authority() {
+        let (_directory, mut store, id) = setup(TaskKind::Live, 2);
+        let task = store.task(id).unwrap();
+        let approval = ModelApproval {
+            disclosure_sha256: util::digest(b"test disclosure"),
+            body_sha256: util::digest(b"reviewed request"),
+        };
+        let mut changed = task.spec.clone();
+        changed.instruction.push('!');
+        assert!(matches!(
+            store.begin_reviewed(&changed, approval.clone()),
+            Err(Error::Denied(_))
+        ));
+        assert!(store.task(id).unwrap().grant.is_none());
+        let grant = store.begin_reviewed(&task.spec, approval.clone()).unwrap();
+        let persisted = store
+            .task(id)
+            .unwrap()
+            .grant
+            .unwrap()
+            .model_approval
+            .unwrap();
+        assert_eq!(persisted.disclosure_sha256, approval.disclosure_sha256);
+        let wrong = util::digest(b"other request");
+        assert!(matches!(
+            store.reserve_model(id, grant.epoch, "one", &wrong),
+            Err(Error::Denied(_))
+        ));
+        assert_eq!(store.task(id).unwrap().model_calls, 0);
+        let op = store
+            .reserve_model(id, grant.epoch, "one", &approval.body_sha256)
+            .unwrap();
+        store
+            .connection
+            .execute(
+                "UPDATE operations SET parameters_digest=?1 WHERE id=?2",
+                params![wrong, op.id.to_string()],
+            )
+            .unwrap();
+        assert!(matches!(store.dispatched(op.id), Err(Error::Denied(_))));
+        let state: String = store
+            .connection
+            .query_row(
+                "SELECT state FROM operations WHERE id=?1",
+                [op.id.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(state, "reserved");
+    }
+
+    #[test]
+    fn a_legacy_grant_is_readable_for_recovery_but_cannot_release_an_inference() {
+        let (_directory, mut store, id) = setup(TaskKind::Live, 2);
+        let grant = store.begin_fixture(id).unwrap();
+        let body = util::digest(b"parameters");
+        let op = store.reserve_model(id, grant.epoch, "one", &body).unwrap();
+        store.dispatched(op.id).unwrap();
+        store
+            .save_model_result(id, op.id, b"saved response")
+            .unwrap();
+        let mut legacy = serde_json::to_value(&grant).unwrap();
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("model_approval")
+            .unwrap();
+        store
+            .connection
+            .execute(
+                "UPDATE tasks SET grant_json=?1 WHERE id=?2",
+                params![legacy.to_string(), id.to_string()],
+            )
+            .unwrap();
+        assert!(
+            store
+                .task(id)
+                .unwrap()
+                .grant
+                .unwrap()
+                .model_approval
+                .is_none()
+        );
+        assert!(matches!(
+            store.reserve_model(id, grant.epoch, "one", &body),
+            Err(Error::Denied(_))
+        ));
+        assert!(matches!(
+            store.cached_model_result(id, grant.epoch, op.id),
+            Err(Error::Denied(_))
+        ));
+        store.reconcile(id).unwrap();
+        assert_eq!(store.task(id).unwrap().phase, "closed");
+        assert_eq!(store.task(id).unwrap().model_calls, 1);
+    }
+
+    #[test]
     fn duplicate_operation_does_not_spend_twice_and_revocation_blocks_cached_release() {
         let (_directory, mut store, id) = setup(TaskKind::Live, 16);
-        let grant = store.begin(id).unwrap();
+        let grant = store.begin_fixture(id).unwrap();
         let digest = util::digest(b"parameters");
         let operation = store
             .reserve_model(id, grant.epoch, "request", &digest)
@@ -2173,7 +2465,7 @@ mod tests {
     #[test]
     fn concurrent_reservations_cannot_exceed_a_single_task_allowance() {
         let (_directory, mut store, id) = setup(TaskKind::Live, 16);
-        let grant = store.begin(id).unwrap();
+        let grant = store.begin_fixture(id).unwrap();
         let barrier = Arc::new(Barrier::new(2));
         let mut threads = Vec::new();
         for request in ["first", "second"] {
@@ -2212,7 +2504,7 @@ mod tests {
     #[test]
     fn unknown_attempts_and_expiry_do_not_restore_allowances_after_reopen() {
         let (directory, mut store, first) = setup(TaskKind::Live, 1);
-        let grant = store.begin(first).unwrap();
+        let grant = store.begin_fixture(first).unwrap();
         let operation = store
             .reserve_model(first, grant.epoch, "request", &util::digest(b"parameters"))
             .unwrap();
@@ -2222,23 +2514,15 @@ mod tests {
         let root = store.root.clone();
         drop(store);
         let mut store = Store::open(&root).unwrap();
-        let source = Reference {
-            provider: "microsoft_graph".into(),
-            resource: "drive/reference".into(),
-            version: None,
-            sha256: util::digest(b"reference"),
-            bytes: 9,
-        };
         let second = store
             .prepare(
                 TaskKind::Live,
                 &directory.path().join("note.txt"),
                 "edit".into(),
-                b"reference",
-                source,
+                |_| Ok(test_reference(TaskKind::Live)),
             )
             .unwrap();
-        let grant = store.begin(second).unwrap();
+        let grant = store.begin_fixture(second).unwrap();
         assert!(matches!(
             store.reserve_model(second, grant.epoch, "new", &util::digest(b"parameters")),
             Err(Error::Quota(_))

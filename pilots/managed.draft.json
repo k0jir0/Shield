@@ -1,0 +1,27 @@
+{
+  "account": "managed",
+  "scope": "First integrated pilot: one Windows build, approved synthetic reference A, staged note, one bounded model request, separate publication approval.",
+  "status": "NOT RUN",
+  "authorized": false,
+  "adapter": "The current Graph adapter uses a tenant ID, client ID and app-only client credentials. The provisioning identity must be distinct from the runtime identity.",
+  "grant_candidate": "Use the managed operator procedure in README.md. Evaluate the Files.SelectedOperations.Selected application role and a direct read assignment on A. Neither app-role consent nor a file permission alone proves effective access.",
+  "open_decisions": {
+    "tenant_and_licensing": null,
+    "runtime_application_non_secret_identifier": null,
+    "tenant_service_principal_and_reviewed_granted_app_roles": null,
+    "owned_file_permission_id_and_pre_setup_inheritance_baseline": null,
+    "synthetic_files_A_and_B": null,
+    "witness_credential_and_non_secret_direct_file_workload_aliases": null,
+    "windows_operator_and_recovery_contact": null,
+    "provider_administrator_and_independent_reviewer": null,
+    "response_trigger_deadline_probe_count_and_unrevoked_control": null,
+    "approved_disclosure_model_and_monetary_ceiling": null
+  },
+  "first_controls": {
+    "pilot_e0_ordinary_positive_controls": "Both inert files launch on stock Windows. Under the reviewed policy the allow file still launches and the deny file does not; attribute the change to that policy.",
+    "pilot_a0_real_client_model": "After separate disclosure approval, verify one synthetic request against a provider observation. An offline fixture is not a model result.",
+    "pilot_c0_provider_gate": "Witness reads B. Outside Shield the same runtime credential reads A, is denied reading B, is denied writing different bytes to A, and rereads the original A. Keep separate grant and eligibility evidence.",
+    "pilot_c0_response_authority": "Time independent revocation observations for both fresh reads and previously issued download authority."
+  },
+  "stop": "Do not begin live trials before R0 and L0 approval. Stop if the setup needs broader runtime grants, lacks a monetary cap or cannot be recovered."
+}

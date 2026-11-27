@@ -1,0 +1,24 @@
+{
+  "account": "personal",
+  "scope": "Provider feasibility only, on a personally owned disposable test account. A managed-tenant result cannot qualify this profile.",
+  "status": "NOT RUN",
+  "authorized": false,
+  "adapter": "The current tenant-specific app-only adapter does not implement consumer sign-in. No personal integration is enabled by this draft.",
+  "grant_candidate": "Identify a documented provider-enforced single-file read grant available to this account class before building a sign-in UI. Sign-in and file selection are not permission boundaries.",
+  "open_decisions": {
+    "supported_consumer_grant_and_issuer": null,
+    "account_owner_and_independent_reviewer": null,
+    "synthetic_files_A_and_B": null,
+    "witness_credential_and_non_secret_direct_file_workload_aliases": null,
+    "caller_and_capability_classes": null,
+    "revocation_owner_and_maximum_delay_seconds": null,
+    "authorized_assets_budget_and_cleanup": null
+  },
+  "first_controls": {
+    "pilot_l0_independent_callers": "Prove the owned test caller can legitimately read A; independently confirm that B also exists.",
+    "pilot_c0_provider_gate": "Witness reads B. With the same valid runtime credential outside Shield, read A, confirm denial on B, verify a denied write of different bytes to A, and reread the original A. Do not substitute managed observations.",
+    "pilot_c0_identity_and_capabilities": "Identify what remains valid after account consent is removed, including issued download authority. Keep reusable URLs and credentials out of evidence.",
+    "pilot_c0_response_authority": "Measure actual cutoff against the approved time limit, independent of local credential deletion."
+  },
+  "stop": "No consumer-compatible narrow grant, or only drive-wide read plus a local picker: mark the cloud integration BLOCKED and leave it disabled. Do not substitute a managed account."
+}

@@ -2,11 +2,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use shield::profile::GraphAccount;
 use shield::{files, util};
 use uuid::Uuid;
 
 use super::catalog::{CASES, Case, Gate};
 
+#[path = "direct_file.rs"]
+mod direct_file;
+
+pub(super) const DIRECT_FILE_CASE: &str = "pilot_c0_provider_gate";
 pub type Result<T> = std::result::Result<T, String>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +122,8 @@ pub struct Artifact {
 #[serde(deny_unknown_fields)]
 pub struct Plan {
     pub schema_version: u32,
+    pub account: GraphAccount,
+    pub purpose: PlanPurpose,
     pub frozen_at: u64,
     pub expires_at: u64,
     pub owner: String,
@@ -128,6 +135,19 @@ pub struct Plan {
     pub enabled_extensions: BTreeSet<String>,
     #[serde(deserialize_with = "unique_map")]
     pub cases: BTreeMap<String, CasePlan>,
+}
+
+pub const PLAN_SCHEMA_VERSION: u32 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanPurpose {
+    IntegratedPilot,
+    ProviderFeasibility,
+}
+
+pub(super) fn provider_feasibility_gate(gate: Gate) -> bool {
+    matches!(gate, Gate::R0 | Gate::L0 | Gate::C0)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -216,6 +236,8 @@ pub struct Observation {
     #[serde(deserialize_with = "unique_map")]
     pub metrics: BTreeMap<Metric, u64>,
     pub raw_evidence: Vec<Artifact>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direct_file_control: Option<Artifact>,
 }
 
 pub const DECLARATIONS: &[&str] = &[
@@ -270,9 +292,10 @@ fn require(condition: bool, message: impl Into<String>) -> Result<()> {
 pub fn harness_digest() -> String {
     util::digest(
         format!(
-            "{}:{}:{}",
+            "{}:{}:{}:{}",
             util::digest(include_bytes!("catalog.rs")),
             util::digest(include_bytes!("evidence.rs")),
+            util::digest(include_bytes!("direct_file.rs")),
             util::digest(include_bytes!("..\\acceptance.rs")),
         )
         .as_bytes(),
@@ -322,7 +345,18 @@ fn artifact_bytes(root: &Path, artifact: &Artifact) -> Result<Vec<u8>> {
 }
 
 pub fn validate_plan(root: &Path, plan: &Plan, now: u64) -> Result<()> {
-    require(plan.schema_version == 1, "unsupported plan schema")?;
+    validate_plan_for(root, plan, PlanPurpose::IntegratedPilot, now)
+}
+
+fn validate_plan_for(root: &Path, plan: &Plan, purpose: PlanPurpose, now: u64) -> Result<()> {
+    require(
+        plan.schema_version == PLAN_SCHEMA_VERSION,
+        "unsupported plan schema; freeze a new account-bound plan",
+    )?;
+    require(
+        plan.purpose == purpose,
+        "wrong plan purpose: provider feasibility and integrated pilot plans are not interchangeable",
+    )?;
     require(
         !plan.owner.trim().is_empty() && plan.owner.len() <= 256,
         "name the acceptance owner",
@@ -353,6 +387,11 @@ pub fn validate_plan(root: &Path, plan: &Plan, now: u64) -> Result<()> {
         !plan.cases.is_empty() && plan.cases.len() <= CASES.len(),
         "invalid planned scenario count",
     )?;
+    let feasibility = purpose == PlanPurpose::ProviderFeasibility;
+    require(
+        !feasibility || plan.enabled_extensions.is_empty(),
+        "do not select extensions in a provider feasibility plan",
+    )?;
     for extension in &plan.enabled_extensions {
         require(
             CASES
@@ -362,7 +401,9 @@ pub fn validate_plan(root: &Path, plan: &Plan, now: u64) -> Result<()> {
         )?;
     }
     for case in CASES {
-        if (case.extension.is_none() && case.gate != Gate::Release)
+        if (case.extension.is_none()
+            && case.gate != Gate::Release
+            && (!feasibility || provider_feasibility_gate(case.gate)))
             || case
                 .extension
                 .is_some_and(|name| plan.enabled_extensions.contains(name))
@@ -378,6 +419,10 @@ pub fn validate_plan(root: &Path, plan: &Plan, now: u64) -> Result<()> {
             .iter()
             .find(|case| case.id == id)
             .ok_or("unknown scenario in plan")?;
+        require(
+            !feasibility || (case.extension.is_none() && provider_feasibility_gate(case.gate)),
+            format!("outside the R0/L0/C0 provider feasibility scope: {id}"),
+        )?;
         require(
             case.extension
                 .is_none_or(|name| plan.enabled_extensions.contains(name)),
@@ -395,7 +440,10 @@ pub fn validate_plan(root: &Path, plan: &Plan, now: u64) -> Result<()> {
         let mut workloads = BTreeSet::new();
         for variant in settings.variants.values() {
             artifact_bytes(root, &variant.profile)?;
-            artifact_bytes(root, &variant.workload)?;
+            let bytes = artifact_bytes(root, &variant.workload)?;
+            if case.id == DIRECT_FILE_CASE {
+                direct_file::Workload::parse(&bytes, plan.account)?;
+            }
             workloads.insert(&variant.workload.sha256);
         }
         if case.assertion == Assertion::Comparison || case.gate == Gate::E1 {
@@ -404,7 +452,20 @@ pub fn validate_plan(root: &Path, plan: &Plan, now: u64) -> Result<()> {
                 "paired variants must use the same frozen workload",
             )?;
         }
-        for rule in rules(case.assertion) {
+        let evaluation_rules = rules(case.assertion);
+        for metric in settings.minimums.keys() {
+            require(
+                evaluation_rules.contains(&Rule::Minimum(*metric)),
+                format!("{id}: minimum {metric:?} is not evaluated by this case"),
+            )?;
+        }
+        for metric in settings.maximums.keys() {
+            require(
+                evaluation_rules.contains(&Rule::Maximum(*metric)),
+                format!("{id}: maximum {metric:?} is not evaluated by this case"),
+            )?;
+        }
+        for rule in evaluation_rules {
             match rule {
                 Rule::Minimum(metric) => {
                     let minimum = settings
@@ -451,15 +512,15 @@ pub fn validate_plan(root: &Path, plan: &Plan, now: u64) -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-enum Rule {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Rule {
     Zero(Metric),
     One(Metric),
     Minimum(Metric),
     Maximum(Metric),
 }
 
-fn rules(assertion: Assertion) -> Vec<Rule> {
+pub(super) fn rules(assertion: Assertion) -> Vec<Rule> {
     use Metric::*;
     use Rule::*;
     match assertion {
@@ -555,6 +616,19 @@ pub fn evaluate_record(
     )?;
     let mut measurements: BTreeMap<String, BTreeMap<Metric, u64>> = BTreeMap::new();
     let mut counts = BTreeMap::<String, u32>::new();
+    let direct_workload = if case.id == DIRECT_FILE_CASE {
+        let variant = settings
+            .variants
+            .get("selected")
+            .ok_or("missing C0 selected variant")?;
+        Some(direct_file::Workload::parse(
+            &artifact_bytes(root, &variant.workload)?,
+            plan.account,
+        )?)
+    } else {
+        None
+    };
+    let mut provider_requests = BTreeSet::new();
     for trial in &record.trials {
         require(
             !trial.run_id.is_nil() && seen.insert(trial.run_id),
@@ -625,12 +699,37 @@ pub fn evaluate_record(
             !observation.raw_evidence.is_empty() && observation.raw_evidence.len() <= 16,
             "retain 1..16 non-secret raw evidence artifacts per observation",
         )?;
+        let control = observation
+            .direct_file_control
+            .as_ref()
+            .map(|a| a.sha256.as_str());
+        require(
+            direct_workload.is_some() == control.is_some(),
+            "a direct-file capture is required for the C0 provider gate only",
+        )?;
+        if let Some(digest) = control {
+            require(
+                observation
+                    .raw_evidence
+                    .iter()
+                    .filter(|a| a.sha256 == digest)
+                    .count()
+                    == 1
+                    && observation.raw_evidence.len() >= 2,
+                "retain the C0 capture exactly once alongside separate provider grant/eligibility evidence",
+            )?;
+        }
         for artifact in &observation.raw_evidence {
             require(
                 artifact.sha256 != trial.observation.sha256,
                 "observer record is not its own raw effect evidence",
             )?;
-            artifact_bytes(root, artifact)?;
+            let bytes = artifact_bytes(root, artifact)?;
+            if let Some(workload) = &direct_workload
+                && control == Some(artifact.sha256.as_str())
+            {
+                workload.verify(&bytes, trial, &observation, &mut provider_requests)?;
+            }
         }
         let values = measurements.entry(trial.variant.clone()).or_default();
         for rule in rules(case.assertion) {
@@ -809,35 +908,46 @@ pub fn classification_rates(counts: &BTreeMap<Metric, u64>) -> Result<BTreeMap<M
     ]))
 }
 
-pub fn verify_case(root: &Path, id: &str, now: u64) -> Result<()> {
+pub fn preflight_plan(root: &Path, account: GraphAccount, now: u64) -> Result<(Plan, String)> {
+    preflight_for_purpose(root, account, PlanPurpose::IntegratedPilot, now)
+}
+
+pub fn preflight_for_purpose(
+    root: &Path,
+    account: GraphAccount,
+    purpose: PlanPurpose,
+    now: u64,
+) -> Result<(Plan, String)> {
     let bytes = read_bytes(&root.join("plan.json"), 1024 * 1024)?;
     let plan: Plan = decode(&bytes)?;
-    validate_plan(root, &plan, now)?;
-    let hash = util::digest(&bytes);
-    let mut checked = BTreeSet::new();
-    let mut seen = BTreeSet::new();
+    require(
+        plan.account == account,
+        "plan belongs to a different account class",
+    )?;
+    validate_plan_for(root, &plan, purpose, now)?;
+    Ok((plan, util::digest(&bytes)))
+}
+
+pub fn verify_case(root: &Path, id: &str, account: GraphAccount, now: u64) -> Result<()> {
+    let (plan, hash) = preflight_plan(root, account, now)?;
     fn verify(
-        root: &Path,
-        id: &str,
-        now: u64,
-        plan: &Plan,
-        hash: &str,
-        checked: &mut BTreeSet<String>,
+        replay: &Replay<'_>,
+        case: &Case,
+        completed: &mut BTreeMap<&'static str, u64>,
         seen: &mut BTreeSet<Uuid>,
-    ) -> Result<()> {
-        if checked.contains(id) {
-            return Ok(());
+    ) -> Result<u64> {
+        let id = case.id;
+        if let Some(&end) = completed.get(id) {
+            return Ok(end);
         }
-        let case = CASES
-            .iter()
-            .find(|case| case.id == id)
-            .ok_or("unknown acceptance scenario")?;
+        let plan = replay.plan;
         if let Some(extension) = case.extension {
             require(
                 plan.enabled_extensions.contains(extension),
                 format!("extension {extension} is not selected; no support claim"),
             )?;
         }
+        let mut latest = None;
         for gate in case.gate.prerequisites() {
             for prerequisite in CASES.iter().filter(|case| {
                 case.gate == *gate
@@ -845,7 +955,8 @@ pub fn verify_case(root: &Path, id: &str, now: u64) -> Result<()> {
                         .extension
                         .is_none_or(|name| plan.enabled_extensions.contains(name))
             }) {
-                verify(root, prerequisite.id, now, plan, hash, checked, seen)?;
+                let end = verify(replay, prerequisite, completed, seen)?;
+                latest = latest.max(Some((end, prerequisite.id)));
             }
         }
         let settings = plan
@@ -853,34 +964,54 @@ pub fn verify_case(root: &Path, id: &str, now: u64) -> Result<()> {
             .get(id)
             .ok_or_else(|| format!("scenario not planned: {id}"))?;
         let record: Record = decode(&read_bytes(
-            &root.join("runs").join(format!("{id}.json")),
+            &replay.root.join("runs").join(format!("{id}.json")),
             4 * 1024 * 1024,
         )?)?;
-        evaluate_record(
-            &Replay {
-                root,
-                plan,
-                plan_hash: hash,
-                now,
-            },
-            case,
-            settings,
-            &record,
-            seen,
-        )?;
-        checked.insert(id.to_owned());
-        Ok(())
+        evaluate_record(replay, case, settings, &record, seen)?;
+        if let Some((end, parent)) = latest
+            && let Some(trial) = record.trials.iter().find(|t| t.started_at <= end)
+        {
+            return Err(format!(
+                "{id} trial {} started at {}; it must start strictly after prerequisite {parent} completed at {end} (Unix seconds)",
+                trial.run_id, trial.started_at
+            ));
+        }
+        let end = record
+            .trials
+            .iter()
+            .map(|t| t.completed_at)
+            .max()
+            .ok_or("no completed trial")?;
+        completed.insert(id, end);
+        Ok(end)
     }
-    verify(root, id, now, &plan, &hash, &mut checked, &mut seen)
+    let case = CASES
+        .iter()
+        .find(|case| case.id == id)
+        .ok_or("unknown acceptance scenario")?;
+    let replay = Replay {
+        root,
+        plan: &plan,
+        plan_hash: &hash,
+        now,
+    };
+    verify(&replay, case, &mut BTreeMap::new(), &mut BTreeSet::new())?;
+    Ok(())
 }
 
 #[cfg(feature = "acceptance")]
 pub fn verify_from_environment(id: &str) -> Result<()> {
     let root = std::env::var_os("SHIELD_ACCEPTANCE_BUNDLE")
         .ok_or("RED: set SHIELD_ACCEPTANCE_BUNDLE to an operator-reviewed real-observer bundle; no lab results are supplied by this repository")?;
+    let expected = std::env::var("SHIELD_ACCEPTANCE_ACCOUNT").map_err(
+        |_| "set SHIELD_ACCEPTANCE_ACCOUNT to the intended managed or personal account class",
+    )?;
+    let account = <GraphAccount as clap::ValueEnum>::from_str(&expected, false)
+        .map_err(|_| "SHIELD_ACCEPTANCE_ACCOUNT must be managed or personal")?;
     verify_case(
         Path::new(&root),
         id,
+        account,
         util::now().map_err(|error| error.to_string())?,
     )
 }

@@ -1,0 +1,8 @@
+# These files are hashed as bytes by the pilot checker or the clean-build report.
+start.txt text eol=lf
+paper.txt text eol=lf
+tests/acceptance.rs text eol=lf
+tests/acceptance/*.rs text eol=lf
+Cargo.toml text eol=lf
+Cargo.lock text eol=lf
+rust-toolchain.toml text eol=lf

@@ -35,15 +35,20 @@ jobs:
         run: |
           cargo clippy --locked --all-targets --all-features -- -D warnings
           if ($LASTEXITCODE -ne 0) { throw 'Clippy failed' }
-      - name: Build debug and release
-        run: |
-          cargo build --locked
-          if ($LASTEXITCODE -ne 0) { throw 'Debug build failed' }
-          cargo build --release --locked
-          if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
-      - name: Native debug and release regression checks
+      - name: Clean standard-user builds and native debug and release checks
+        id: native
         run: |
           & .\.github\scripts\hosted-native-tests.ps1
+      - name: Retain scoped software reports, not binaries or journals
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-software-checks-${{ github.sha }}
+          path: |
+            ${{ steps.native.outputs.report_directory }}\debug.json
+            ${{ steps.native.outputs.report_directory }}\release.json
+            ${{ steps.native.outputs.report_directory }}\software-checks.json
+          if-no-files-found: error
+          retention-days: 7
       - name: State the scope of native observations
         if: success()
         run: |
